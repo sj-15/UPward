@@ -1,0 +1,16 @@
+/project_docs/
+.engine-build/
+.dart_tool/
+build/
+.env
+.env.*
+!.env.example
+**/target/
+local-dev-ca.crt
+backups/
+.idea/
+**/.idea/
+**/local.properties
+**/google-services.json
+*.hprof
+hs_err_pid*.log
