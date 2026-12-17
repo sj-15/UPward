@@ -70,7 +70,7 @@ jobs:
         env:
           POSTGRES_DB: upward
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.repository_id }}
         ports:
           - 5432:5432
         options: >-
@@ -82,7 +82,7 @@ jobs:
       PGHOST: localhost
       PGPORT: 5432
       PGUSER: postgres
-      PGPASSWORD: postgres
+      PGPASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.repository_id }}
       PGDATABASE: upward
       RESTORE_TARGET_DB: upward_restore_verification
       BACKUP_FILE: ${{ github.workspace }}/upward-ci.backup
@@ -91,7 +91,7 @@ jobs:
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
-          sudo apt-get install --yes postgresql-client
+          sudo apt-get install --yes postgresql-client-16
       - name: Seed a known recovery record
         run: |
           psql --set ON_ERROR_STOP=1 <<'SQL'
