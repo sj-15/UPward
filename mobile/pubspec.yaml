@@ -2,10 +2,11 @@ name: upward_mobile
 description: UPward Flutter mobile client
 publish_to: none
 environment:
-  sdk: ">=3.0.0 <4.0.0"
+  sdk: ">=3.13.0 <4.0.0"
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.14.0
   flutter_secure_storage: ^9.2.4
   google_sign_in: ^6.2.2
   http: ^1.2.2

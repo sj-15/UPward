@@ -20,11 +20,11 @@ abstract interface class SessionCredentialStore {
 
 class GoogleSignInAuthenticator implements GoogleAuthenticator {
   GoogleSignInAuthenticator({required String serverClientId})
-      : _serverClientId = serverClientId,
-        _googleSignIn = GoogleSignIn(
-          serverClientId: serverClientId,
-          scopes: const ['email'],
-        );
+    : _serverClientId = serverClientId,
+      _googleSignIn = GoogleSignIn(
+        serverClientId: serverClientId,
+        scopes: const ['email'],
+      );
 
   final String _serverClientId;
   final GoogleSignIn _googleSignIn;
@@ -51,7 +51,7 @@ class GoogleSignInAuthenticator implements GoogleAuthenticator {
 
 class SecureSessionCredentialStore implements SessionCredentialStore {
   SecureSessionCredentialStore({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage();
 
   static const _tokenKey = 'upward_session_token';
   final FlutterSecureStorage _storage;
@@ -95,17 +95,28 @@ class AgeRestrictionException extends AuthException {
 }
 
 class AuthService {
-  AuthService({
+  factory AuthService({
     required Uri baseUri,
     required GoogleAuthenticator googleAuthenticator,
     required SessionCredentialStore credentialStore,
     http.Client? httpClient,
     DateTime Function()? now,
-  })  : _baseUri = baseUri,
-        _googleAuthenticator = googleAuthenticator,
-        _credentialStore = credentialStore,
-        _httpClient = httpClient ?? http.Client(),
-        _now = now ?? DateTime.now;
+  }) => AuthService._(
+    baseUri: baseUri,
+    googleAuthenticator: googleAuthenticator,
+    credentialStore: credentialStore,
+    httpClient: httpClient,
+    now: now,
+  );
+
+  AuthService._({
+    required this._baseUri,
+    required this._googleAuthenticator,
+    required this._credentialStore,
+    http.Client? httpClient,
+    DateTime Function()? now,
+  }) : _httpClient = httpClient ?? http.Client(),
+       _now = now ?? DateTime.now;
 
   final Uri _baseUri;
   final GoogleAuthenticator _googleAuthenticator;

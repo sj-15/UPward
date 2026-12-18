@@ -32,6 +32,24 @@ jobs:
 
   server-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: upward_test
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d upward_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      UPWARD_TEST_DB_URL: jdbc:postgresql://localhost:5432/upward_test
+      UPWARD_TEST_DB_USERNAME: postgres
+      UPWARD_TEST_DB_PASSWORD: ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -42,6 +60,9 @@ jobs:
           cache-dependency-path: backend/pom.xml
       - name: Run server tests
         run: mvn -B -f backend/pom.xml -pl server -am test
+      - name: Require all PostgreSQL integration tests to execute
+        run: |
+          python -c "import xml.etree.ElementTree as ET; report = ET.parse('backend/server/target/surefire-reports/TEST-com.upward.server.auth.AuthRepositoryPostgresIntegrationTest.xml').getroot(); assert report.get('tests') == '3' and report.get('skipped') == '0' and report.get('failures') == '0' and report.get('errors') == '0', report.attrib; print('All PostgreSQL integration tests ran against the CI database.')"
 
   android-tests:
     runs-on: ubuntu-latest

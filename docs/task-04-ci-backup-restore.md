@@ -10,8 +10,10 @@ It checks:
   Android application; this does not substitute a mocked Flutter method channel.
 - Backend server tests with `mvn -B -f backend/pom.xml -pl server -am test`.
 - Flutter static analysis, unit/widget tests, and an Android debug APK build.
-- PostgreSQL integration tests using Flyway migrations and real account/session queries, including
-  persistence, expiry, and revocation.
+- PostgreSQL integration tests against the job's PostgreSQL 16 service using Flyway migrations and real
+  account/session queries, including persistence, expiry, and revocation. These tests are enabled only when
+  `UPWARD_TEST_DB_URL` points to a PostgreSQL test database; set the matching username/password variables
+  for local runs, and use only a disposable database.
 - A PostgreSQL backup/restore rehearsal that starts the backend to apply Flyway migrations, inserts
   actual account and session rows, restores a custom-format backup into a fresh target database, and
   verifies the account, session hash, and migration history.
