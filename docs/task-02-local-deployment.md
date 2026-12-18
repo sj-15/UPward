@@ -84,12 +84,18 @@ the private development CA has no revocation endpoint; certificate-chain and hos
 
 ## Production data-protection gate
 
-This repository currently defines only the loopback-bound local Compose environment; it does not provision a
-production PostgreSQL instance or backup destination. Before production data is written, the selected hosting
-provider must be configured to encrypt PostgreSQL data volumes and snapshots at rest with its managed key
-service, and to encrypt every retained database backup with a separately controlled managed key. Require TLS
-for database and backup transfers, restrict key use to the service/backup identities, document key rotation and
-retention, and perform a restore test from an encrypted backup. Record the provider, key identifiers (not key
-material), retention, and evidence in the deployment runbook. Do not treat this requirement as satisfied by
-Compose secrets, the app's secure token store, or an unencrypted named volume. Production deployment remains
-blocked until the provider-specific configuration and Android sign-in demonstration are complete.
+The approved AWS target for this repository is App Runner with a private Multi-AZ RDS PostgreSQL instance.
+The Terraform baseline in `infra/aws/` enables a customer-managed KMS key with rotation for the RDS storage;
+RDS automated backups and snapshots inherit that key and are retained for 14 days by default. It requires
+PostgreSQL TLS, keeps RDS private, and limits database ingress to the App Runner VPC connector. A NAT gateway
+provides outbound HTTPS for Google token verification.
+
+This is configuration in version control, not evidence that AWS resources have been provisioned. The Terraform
+state backend must be a versioned, private, SSE-KMS-encrypted S3 bucket before applying because state contains
+the generated database password. Record the AWS region, App Runner URL, KMS key ARN, backup retention, and
+restore evidence after deployment; do not record key material or credentials. Verify restoration from an
+encrypted RDS backup and verify actual Android Google sign-in against the deployed HTTPS endpoint.
+
+Local Compose volumes and backup files remain unencrypted by this cloud configuration. Do not use them for
+production data. Production deployment remains blocked until the AWS configuration is applied, the encrypted
+backup restore and Android sign-in are demonstrated, and the final review is complete.

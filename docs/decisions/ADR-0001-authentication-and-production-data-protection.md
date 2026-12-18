@@ -22,15 +22,19 @@ recoverable database. Its local Compose stack is loopback-only and is not a prod
    encryption-at-rest and key-management facilities. Backups must be encrypted independently of transfer
    TLS, with restricted key access, documented retention/rotation, and a verified restore procedure.
 5. A production backend and an Android sign-in demonstration against it remain mandatory US-01a exit gates.
-   The current repository has no production-provider configuration; local Compose and CI do not meet those
-   gates. Provider-specific infrastructure must not be claimed configured until the provider and keys are
-   selected and the deployment is verified.
+   The approved target is AWS App Runner and private Multi-AZ RDS PostgreSQL, for an AWS account already
+   enabled for App Runner. The Terraform baseline enables customer-managed KMS encryption and rotation for
+   RDS storage; RDS automated backups and snapshots inherit the database key. The current repository has no
+   applied production resources or verification evidence; local Compose, Terraform validation, and CI do not
+   meet those gates.
 
 ## Consequences
 
 - Session credentials are not stored in plaintext in PostgreSQL; age data is not retained.
 - Rate limit defaults are adjustable through environment configuration, but production must also apply
   shared ingress limits.
+- The production configuration is single-instance because rate limiting is process-local; do not raise its
+  App Runner maximum size until shared rate limiting exists.
 - No production deployment or at-rest-encryption evidence can be claimed from this ADR alone. The release
-  gate stays open until provider-specific configuration, operational evidence, and Android sign-in are
-  recorded.
+  gate stays open until AWS access is configured, resources are applied, encrypted restore and Android
+  sign-in are demonstrated, and final review is recorded.

@@ -7,6 +7,10 @@ build/
 !.env.example
 .local-secrets/
 **/target/
+**/.terraform/
+**/terraform.tfstate*
+**/*.tfvars
+!**/terraform.tfvars.example
 local-dev-ca.crt
 backups/
 .idea/

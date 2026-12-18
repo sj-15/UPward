@@ -89,6 +89,23 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew :app:testDebugUnitTest
 
+  terraform-validation:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive
+      - name: Initialize providers without production state
+        run: terraform init -backend=false
+      - name: Validate AWS infrastructure
+        run: terraform validate
+
   database-backup-restore:
     runs-on: ubuntu-24.04
     services:
