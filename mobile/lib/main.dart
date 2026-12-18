@@ -142,6 +142,29 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
+  Future<void> _showPrivacyNotice() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Privacy Notice'),
+      content: const SingleChildScrollView(
+        child: Text(
+          'Your date of birth is sent to the UPward server only to check '
+          'age eligibility and is not stored. Your Google account '
+          'identifier is stored to associate your account. The server '
+          'stores a hash of your UPward session token; the token itself '
+          'is kept in Android secure storage. This summarizes the '
+          'sign-in flow and is not a complete privacy notice.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _signIn() async {
     final birthDate = _birthDate;
     if (birthDate == null) return;
@@ -295,6 +318,13 @@ class _SignInScreenState extends State<SignInScreen> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Text('Continue with Google'),
+        ),
+        Align(
+          alignment: Alignment.center,
+          child: TextButton(
+            onPressed: _showPrivacyNotice,
+            child: const Text('Privacy Notice'),
+          ),
         ),
         if (_message != null) ...[
           const SizedBox(height: 16),

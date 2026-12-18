@@ -1,4 +1,7 @@
-/project_docs/
+/project_docs/*
+!/project_docs/US/
+/project_docs/US/*
+!/project_docs/US/US-01a.md
 .engine-build/
 .dart_tool/
 build/
