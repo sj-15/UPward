@@ -47,6 +47,13 @@ flutter run --dart-define=UPWARD_API_BASE_URI=https://localhost:8443 --dart-defi
 | `GET` | `/api/auth/me` | Protected endpoint; returns the authenticated account ID. |
 | `POST` | `/api/auth/signout` | Revokes the bearer session and returns `204`. |
 
+`POST /api/auth/google` allows 5 requests per client IP in each 60-second window by default. Configure
+`GOOGLE_SIGNIN_RATE_LIMIT_MAX_REQUESTS` and `GOOGLE_SIGNIN_RATE_LIMIT_WINDOW_SECONDS` to adjust the local
+service limit. The limit is checked before JSON deserialization; excess requests return `429
+rate_limit_exceeded` and a `Retry-After` header. The limiter is process-local and bounded; production
+deployments with multiple backend instances must also enforce the
+approved shared edge/API-gateway rate limit rather than relying on per-instance counters alone.
+
 If sign-out cannot contact the server or receives an unexpected response, the client reports the error and
 retains the local credential rather than claiming that a still-valid server token was revoked. A `401` from
 sign-out means the supplied token is already invalid, so local cleanup proceeds.

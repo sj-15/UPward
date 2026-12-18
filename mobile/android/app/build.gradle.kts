@@ -12,6 +12,9 @@ android {
     sourceSets.getByName("main").java.srcDir(
         file("../../../backend/shared-engine/src/main/java"),
     )
+    sourceSets.getByName("test").resources.srcDir(
+        file("../../../shared_engine/vectors"),
+    )
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -43,8 +46,7 @@ android {
 }
 
 dependencies {
-    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
-    implementation("com.google.firebase:firebase-analytics")
+    testImplementation("junit:junit:4.13.2")
 }
 
 kotlin {

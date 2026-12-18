@@ -20,6 +20,8 @@ It does not provision public DNS or a cloud runtime. Do not expose it to a netwo
 - The named `upward-postgres-data` volume preserves data across container recreation.
 - Flyway migration `V1` creates `accounts` and `user_sessions`; sessions store a token hash, expiry and
   revocation timestamp, not a plaintext bearer token.
+- The local named volume and local backup files are not encrypted by this Compose configuration. Keep
+  local test data non-sensitive and use host-disk encryption where required.
 
 ## Start and verify (PowerShell)
 
@@ -79,3 +81,15 @@ request flows are implemented separately in Task 3. Public TLS and reachability 
 are not claimed as completed by this task. The Android debug build trusts user-installed CAs for local testing;
 release builds retain Android's system trust anchors only. `--ssl-no-revoke` is only for local testing because
 the private development CA has no revocation endpoint; certificate-chain and hostname validation remain enabled.
+
+## Production data-protection gate
+
+This repository currently defines only the loopback-bound local Compose environment; it does not provision a
+production PostgreSQL instance or backup destination. Before production data is written, the selected hosting
+provider must be configured to encrypt PostgreSQL data volumes and snapshots at rest with its managed key
+service, and to encrypt every retained database backup with a separately controlled managed key. Require TLS
+for database and backup transfers, restrict key use to the service/backup identities, document key rotation and
+retention, and perform a restore test from an encrypted backup. Record the provider, key identifiers (not key
+material), retention, and evidence in the deployment runbook. Do not treat this requirement as satisfied by
+Compose secrets, the app's secure token store, or an unencrypted named volume. Production deployment remains
+blocked until the provider-specific configuration and Android sign-in demonstration are complete.

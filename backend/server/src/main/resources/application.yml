@@ -34,3 +34,6 @@ management:
 auth:
   google:
     client-id: ${GOOGLE_OAUTH_CLIENT_ID:}
+    rate-limit:
+      max-requests: ${GOOGLE_SIGNIN_RATE_LIMIT_MAX_REQUESTS:5}
+      window-seconds: ${GOOGLE_SIGNIN_RATE_LIMIT_WINDOW_SECONDS:60}

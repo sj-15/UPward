@@ -34,6 +34,50 @@ void main() {
     service.close();
   });
 
+  test('leap-day birthday reaches the server on the February 28 boundary',
+      () async {
+    final google = _FakeGoogleAuthenticator()..idToken = 'google-id-token';
+    final service = _service(
+      google: google,
+      store: _MemoryCredentialStore(),
+      now: () => DateTime.utc(2026, 2, 28, 12),
+      client: MockClient((_) async => http.Response(
+            jsonEncode({
+              'token': 'server-session-token',
+              'expiresAt': '2026-03-30T00:00:00Z',
+              'user': {'id': 'account-uuid'},
+            }),
+            200,
+          )),
+    );
+
+    final user = await service.signInWithGoogle(
+      birthDate: DateTime(2008, 2, 29),
+    );
+
+    expect(user?.id, 'account-uuid');
+    expect(google.signInCalls, 1);
+    service.close();
+  });
+
+  test('day after leap-day age boundary remains underage', () async {
+    final google = _FakeGoogleAuthenticator();
+    final service = _service(
+      google: google,
+      store: _MemoryCredentialStore(),
+      now: () => DateTime.utc(2026, 2, 28, 12),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+
+    await expectLater(
+      service.signInWithGoogle(birthDate: DateTime(2008, 3, 1)),
+      throwsA(isA<AgeRestrictionException>()),
+    );
+
+    expect(google.signInCalls, 0);
+    service.close();
+  });
+
   test(
       'eligible sign-in stores session and restart restores it from the server',
       () async {

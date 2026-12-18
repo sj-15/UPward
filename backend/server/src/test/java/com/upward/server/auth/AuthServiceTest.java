@@ -113,4 +113,38 @@ class AuthServiceTest {
                 any(byte[].class),
                 any(Instant.class));
     }
+
+    @Test
+    void leapDayBirthdayMatchesServerAgeBoundaryOnFebruaryTwentyEighth() {
+        AuthService leapDayService = new AuthService(
+                repository,
+                googleIdentityVerifier,
+                Clock.fixed(Instant.parse("2026-02-28T12:00:00Z"), ZoneOffset.UTC));
+        when(googleIdentityVerifier.verify("verified-token")).thenReturn(Optional.of("leap-day-subject"));
+        when(repository.createAccountAndSession(
+                org.mockito.ArgumentMatchers.eq("leap-day-subject"),
+                any(byte[].class),
+                any(Instant.class))).thenReturn(ACCOUNT_ID);
+
+        AuthSessionResponse response = leapDayService.signIn(
+                new GoogleSignInRequest("verified-token", LocalDate.of(2008, 2, 29)));
+
+        assertEquals(ACCOUNT_ID, response.user().id());
+        verify(googleIdentityVerifier).verify("verified-token");
+    }
+
+    @Test
+    void dateAfterLeapDayAgeBoundaryIsRejected() {
+        AuthService leapDayService = new AuthService(
+                repository,
+                googleIdentityVerifier,
+                Clock.fixed(Instant.parse("2026-02-28T12:00:00Z"), ZoneOffset.UTC));
+
+        assertThrows(
+                UnderageSignInException.class,
+                () -> leapDayService.signIn(
+                        new GoogleSignInRequest("untrusted-token", LocalDate.of(2008, 3, 1))));
+
+        verifyNoInteractions(googleIdentityVerifier, repository);
+    }
 }

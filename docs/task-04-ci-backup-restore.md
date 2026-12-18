@@ -6,10 +6,15 @@
 It checks:
 
 - The shared Java/Dart engine against every vector in `shared_engine/vectors/minimum_period_vectors.json`.
+- The Android Gradle unit test runs those same vectors against the native engine class packaged into the
+  Android application; this does not substitute a mocked Flutter method channel.
 - Backend server tests with `mvn -B -f backend/pom.xml -pl server -am test`.
-- Flutter unit/widget tests and an Android debug APK build.
-- A PostgreSQL backup/restore rehearsal that seeds a known account, creates a custom-format backup,
-  restores it into a fresh target database, and asserts that the seeded account is present.
+- Flutter static analysis, unit/widget tests, and an Android debug APK build.
+- PostgreSQL integration tests using Flyway migrations and real account/session queries, including
+  persistence, expiry, and revocation.
+- A PostgreSQL backup/restore rehearsal that starts the backend to apply Flyway migrations, inserts
+  actual account and session rows, restores a custom-format backup into a fresh target database, and
+  verifies the account, session hash, and migration history.
 
 The scheduled job is an isolated recovery rehearsal with disposable CI data. It does not connect to
 production, retain database backups, or replace a managed off-site backup policy.

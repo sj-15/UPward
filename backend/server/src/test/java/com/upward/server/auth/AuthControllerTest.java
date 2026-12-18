@@ -68,4 +68,35 @@ class AuthControllerTest {
 
         verify(repository).revokeSession(any(byte[].class));
     }
+
+    @Test
+    void googleSignInIsRateLimitedByClientAddress() throws Exception {
+        AuthService authService = new AuthService(
+                repository,
+                googleIdentityVerifier,
+                Clock.fixed(Instant.parse("2026-06-15T12:00:00Z"), ZoneOffset.UTC));
+        MockMvc limitedMvc = MockMvcBuilders
+                .standaloneSetup(new AuthController(authService))
+                .addFilters(new GoogleSignInRateLimitFilter(
+                        new SignInRateLimiter(Clock.systemUTC(), 1, 60)))
+                .setControllerAdvice(new AuthExceptionHandler())
+                .build();
+
+        limitedMvc.perform(post("/api/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{"))
+                .andExpect(status().isBadRequest());
+
+        limitedMvc.perform(post("/api/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"idToken":"unverified","birthDate":"2008-06-15"}
+                                """))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(content().json("{\"error\":\"rate_limit_exceeded\"}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().exists("Retry-After"));
+
+        verifyNoInteractions(repository, googleIdentityVerifier);
+    }
 }

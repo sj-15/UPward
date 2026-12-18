@@ -192,15 +192,20 @@ class AuthService {
   Uri _endpoint(String path) => _baseUri.resolve(path);
 
   static bool _isAdult(DateTime birthDate, DateTime today) {
-    final cutoffYear = today.year - 18;
-    final lastDayOfCutoffMonth = DateTime(cutoffYear, today.month + 1, 0).day;
-    final cutoff = DateTime(
-      cutoffYear,
-      today.month,
-      today.day < lastDayOfCutoffMonth ? today.day : lastDayOfCutoffMonth,
+    final birthdayMonthEnd = DateTime(
+      birthDate.year + 18,
+      birthDate.month + 1,
+      0,
     );
-    final date = DateTime(birthDate.year, birthDate.month, birthDate.day);
-    return !date.isAfter(cutoff);
+    final eighteenthBirthday = DateTime.utc(
+      birthDate.year + 18,
+      birthDate.month,
+      birthDate.day < birthdayMonthEnd.day
+          ? birthDate.day
+          : birthdayMonthEnd.day,
+    );
+    final todayDate = DateTime.utc(today.year, today.month, today.day);
+    return !eighteenthBirthday.isAfter(todayDate);
   }
 
   static String _dateOnly(DateTime date) =>
