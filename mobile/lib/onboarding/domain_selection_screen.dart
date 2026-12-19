@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 import 'package:upward_mobile/onboarding/onboarding_state.dart';
 import 'package:upward_mobile/onboarding/first_habit_screen.dart';
