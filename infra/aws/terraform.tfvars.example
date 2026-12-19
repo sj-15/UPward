@@ -1,0 +1,4 @@
+aws_region                = "us-east-1"
+postgres_engine_version   = "16.8"
+google_oauth_client_id    = "your-server-oauth-client-id.apps.googleusercontent.com"
+container_image           = "123456789012.dkr.ecr.us-east-1.amazonaws.com/upward-prod-server:production"

@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: upward-server
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/upward}
+    username: ${DB_USERNAME:upward}
+    password: ${DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000
+      maximum-pool-size: 10
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  address: 0.0.0.0
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        readiness:
+          include: readinessState,db
+
+auth:
+  google:
+    client-id: ${GOOGLE_OAUTH_CLIENT_ID:}
+    rate-limit:
+      max-requests: ${GOOGLE_SIGNIN_RATE_LIMIT_MAX_REQUESTS:5}
+      window-seconds: ${GOOGLE_SIGNIN_RATE_LIMIT_WINDOW_SECONDS:60}
