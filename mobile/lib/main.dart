@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:upward_mobile/auth/auth_service.dart';
+import 'package:upward_mobile/onboarding/domain_selection_screen.dart';
+import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,15 +20,24 @@ void main() {
   const googleServerClientId = String.fromEnvironment(
     'GOOGLE_SERVER_CLIENT_ID',
   );
+  final baseUri = Uri.parse(apiBaseUri);
+  final apiHttpClient = _createApiHttpClient(localDevCaBase64);
+  final credentialStore = SecureSessionCredentialStore();
+  final authService = AuthService(
+    baseUri: baseUri,
+    googleAuthenticator: GoogleSignInAuthenticator(
+      serverClientId: googleServerClientId,
+    ),
+    credentialStore: credentialStore,
+    httpClient: apiHttpClient,
+  );
   runApp(
     UpwardApp(
-      authService: AuthService(
-        baseUri: Uri.parse(apiBaseUri),
-        googleAuthenticator: GoogleSignInAuthenticator(
-          serverClientId: googleServerClientId,
-        ),
-        credentialStore: SecureSessionCredentialStore(),
-        httpClient: _createApiHttpClient(localDevCaBase64),
+      authService: authService,
+      onboardingRepository: OnboardingRepository(
+        baseUri: baseUri,
+        readSessionToken: authService.readSessionToken,
+        httpClient: apiHttpClient,
       ),
     ),
   );
@@ -35,7 +46,8 @@ void main() {
 http.Client _createApiHttpClient(String localDevCaBase64) {
   if (kDebugMode) {
     debugPrint(
-        'Local development CA configured for API: ${localDevCaBase64.isNotEmpty}');
+      'Local development CA configured for API: ${localDevCaBase64.isNotEmpty}',
+    );
   }
   if (!kDebugMode || localDevCaBase64.isEmpty) {
     return http.Client();
@@ -47,25 +59,46 @@ http.Client _createApiHttpClient(String localDevCaBase64) {
 }
 
 class UpwardApp extends StatelessWidget {
-  const UpwardApp({required this.authService, super.key});
+  const UpwardApp({
+    required this.authService,
+    this.onboardingRepository,
+    super.key,
+  });
 
   final AuthService authService;
+  final OnboardingRepository? onboardingRepository;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'UPward',
-      theme:
-          ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal)),
-      home: SignInScreen(authService: authService),
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+      ),
+      darkTheme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.teal,
+          brightness: Brightness.dark,
+        ),
+      ),
+      themeMode: ThemeMode.system,
+      home: SignInScreen(
+        authService: authService,
+        onboardingRepository: onboardingRepository,
+      ),
     );
   }
 }
 
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({required this.authService, super.key});
+  const SignInScreen({
+    required this.authService,
+    this.onboardingRepository,
+    super.key,
+  });
 
   final AuthService authService;
+  final OnboardingRepository? onboardingRepository;
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -113,8 +146,7 @@ class _SignInScreenState extends State<SignInScreen> {
     } on HandshakeException {
       if (!mounted) return;
       setState(() {
-        _message =
-            'Could not verify the server certificate. Check the local development certificate setup.';
+        _message = 'Could not verify the server certificate. Check the local development certificate setup.';
         _loading = false;
       });
     } on FormatException {
@@ -222,9 +254,7 @@ class _SignInScreenState extends State<SignInScreen> {
       final details = exception.toString();
       debugPrint('Sign-in TLS handshake failed: $details');
       setState(() {
-        _message = kDebugMode
-            ? 'TLS certificate check failed: $details'
-            : 'Could not verify the server certificate. Check the local development certificate setup.';
+        _message = kDebugMode ? 'TLS certificate check failed: $details' : 'Could not verify the server certificate. Check the local development certificate setup.';
         _busy = false;
       });
     } on FormatException {
@@ -270,8 +300,69 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
+  Future<void> _copySessionToken() async {
+    try {
+      final token = await widget.authService.readSessionToken();
+      if (!mounted) return;
+      if (token == null || token.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No saved session token to copy.')),
+        );
+        return;
+      }
+
+      await Clipboard.setData(ClipboardData(text: token));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Session token copied. Treat it like a password.'),
+        ),
+      );
+    } on PlatformException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not copy the session token.')),
+      );
+    }
+  }
+
+  Future<void> _printSessionToken() async {
+    if (!kDebugMode) return;
+    try {
+      final token = await widget.authService.readSessionToken();
+      if (!mounted) return;
+      if (token == null || token.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No saved session token to print.')),
+        );
+        return;
+      }
+
+      debugPrint('UPWARD_SESSION_TOKEN=$token');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Session token printed to the debug console. Treat it like a password.',
+          ),
+        ),
+      );
+    } on PlatformException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not read the session token.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final onboardingRepository = widget.onboardingRepository;
+    if (!_loading && _user != null && onboardingRepository != null) {
+      return DomainSelectionScreen(
+        repository: onboardingRepository,
+        onSignOut: _signOut,
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('UPward')),
       body: Center(
@@ -339,9 +430,23 @@ class _SignInScreenState extends State<SignInScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('You are signed in.',
-            style: Theme.of(context).textTheme.titleLarge),
+        Text(
+          'You are signed in.',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
         const SizedBox(height: 20),
+        if (kDebugMode) ...[
+          OutlinedButton(
+            onPressed: _busy ? null : _copySessionToken,
+            child: const Text('Copy session token (debug only)'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: _busy ? null : _printSessionToken,
+            child: const Text('Print session token (debug only)'),
+          ),
+          const SizedBox(height: 12),
+        ],
         OutlinedButton(
           onPressed: _busy ? null : _signOut,
           child: _busy

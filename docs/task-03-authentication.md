@@ -16,6 +16,12 @@
 The server does not log the request body or birth date. Age rejection occurs before token verification and
 before any account/session database access. There are no birth date or age columns in the schema.
 
+In debug builds, the signed-in screen includes explicit **Copy session token (debug only)** and
+**Print session token (debug only)** actions for local API testing. The token is not displayed in the app. Copying sends
+it to the device clipboard; printing writes it to the Flutter debug console only after the print action is tapped. Treat
+it like a password, clear the clipboard and terminal output after use, and never use these actions with shared logs or
+real accounts. Both actions are absent from profile and release builds.
+
 ## Configuration and integration
 
 Set `GOOGLE_OAUTH_CLIENT_ID` in the local `.env` to the Google OAuth **web/server client ID** used as the
