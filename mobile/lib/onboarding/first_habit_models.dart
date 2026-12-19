@@ -95,6 +95,7 @@ class FirstHabitDraft {
     this.templateKey,
     required this.domainKey,
     required this.name,
+    this.description = '',
     required this.behaviourType,
     required this.measurementType,
     required this.unit,
@@ -107,6 +108,7 @@ class FirstHabitDraft {
   final String? templateKey;
   final String domainKey;
   final String name;
+  final String description;
   final HabitBehaviourType behaviourType;
   final HabitMeasurementType measurementType;
   final String unit;
@@ -119,6 +121,7 @@ class FirstHabitDraft {
     'templateKey': templateKey,
     'domainKey': domainKey,
     'name': name,
+    'description': description,
     'behaviourType': _enumValue(behaviourType.name),
     'measurementType': _enumValue(measurementType.name),
     'unit': unit,
@@ -134,6 +137,7 @@ class FirstHabit {
     required this.id,
     required this.domainKey,
     required this.name,
+    this.description,
     required this.behaviourType,
     required this.measurementType,
     required this.unit,
@@ -148,6 +152,7 @@ class FirstHabit {
   final String id;
   final String domainKey;
   final String name;
+  final String? description;
   final HabitBehaviourType behaviourType;
   final HabitMeasurementType measurementType;
   final String unit;
@@ -162,6 +167,7 @@ class FirstHabit {
     id: _requiredString(json, 'id'),
     domainKey: _requiredString(json, 'domainKey'),
     name: _requiredString(json, 'name'),
+    description: json['description'] as String?,
     behaviourType: _parseEnum(
       HabitBehaviourType.values,
       _requiredString(json, 'behaviourType'),

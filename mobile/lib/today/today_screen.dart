@@ -175,8 +175,14 @@ class _TodayScreenState extends State<TodayScreen> {
     child: ListTile(
       leading: const Icon(Icons.circle_outlined),
       title: Text(habit.name),
-      subtitle: Text(
-        '${_domainName(habit.domainKey)} · ${_targetSummary(habit)} · ${_schedule(habit)}',
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${_domainName(habit.domainKey)} \u00b7 ${_targetSummary(habit)} \u00b7 ${_schedule(habit)}',
+          ),
+          if (habit.description?.isNotEmpty ?? false) Text(habit.description!),
+        ],
       ),
       isThreeLine: true,
     ),

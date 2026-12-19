@@ -110,6 +110,7 @@ class _SignInScreenState extends State<SignInScreen> {
   String? _message;
   bool _loading = true;
   bool _busy = false;
+  bool _acceptedTerms = false;
 
   @override
   void initState() {
@@ -180,12 +181,48 @@ class _SignInScreenState extends State<SignInScreen> {
       title: const Text('Privacy Notice'),
       content: const SingleChildScrollView(
         child: Text(
-          'Your date of birth is sent to the UPward server only to check '
-          'age eligibility and is not stored. Your Google account '
-          'identifier is stored to associate your account. The server '
-          'stores a hash of your UPward session token; the token itself '
-          'is kept in Android secure storage. This summarizes the '
-          'sign-in flow and is not a complete privacy notice.',
+          'Development build privacy notice\n\n'
+          'UPward sends your date of birth to its server to check that you '
+          'are at least 18. The server does not store the date of birth. '
+          'Google verifies your sign-in; UPward stores the Google account '
+          'identifier to associate your data with your account.\n\n'
+          'If you sign in, the app stores your UPward session credential in '
+          'Android secure storage. The server stores only a hash of that '
+          'credential. You can sign out to revoke it.\n\n'
+          'Onboarding data stored for your account includes selected '
+          'domains and custom-domain names, time zone, week-start day, '
+          'primary objective, and first-habit details such as name, domain, '
+          'behaviour, measurement, target, schedule, and template source. '
+          'The app sends this data to the UPward backend over HTTPS. The '
+          'onboarding flow does not connect external habit providers.\n\n'
+          'This development build does not provide in-app data export or '
+          'account deletion. Do not enter production-sensitive information. '
+          'Production privacy contact, hosting region, and retention details '
+          'will be published before production use.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _showTerms() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Terms of Use — development draft'),
+      content: const SingleChildScrollView(
+        child: Text(
+          'These draft terms apply to this development build. You must be '
+          'at least 18 to create an account. Use UPward only for your own '
+          'personal growth planning, keep your sign-in credentials private, '
+          'and enter only information you are allowed to provide. UPward is '
+          'not medical, mental-health, legal, or financial advice. This '
+          'draft is separate from the Privacy Notice and must be replaced '
+          'with the approved terms before production use.',
         ),
       ),
       actions: [
@@ -229,32 +266,29 @@ class _SignInScreenState extends State<SignInScreen> {
             : 'Sign-in could not be completed. Please try again.';
         _busy = false;
       });
-    } on http.ClientException catch (exception) {
+    } on http.ClientException {
       if (!mounted) return;
-      debugPrint('Sign-in API request failed: ${exception.message}');
+      debugPrint('Sign-in API request failed.');
       setState(() {
         _message = kDebugMode
-            ? 'Could not reach the UPward API: ${exception.message}'
+            ? 'Could not reach the UPward API.'
             : 'Sign-in could not be completed. Check your connection.';
         _busy = false;
       });
     } on PlatformException catch (exception) {
       if (!mounted) return;
-      debugPrint(
-        'Google sign-in platform error: ${exception.code}: ${exception.message}',
-      );
+      debugPrint('Google sign-in platform error: ${exception.code}.');
       setState(() {
         _message = kDebugMode
-            ? 'Google sign-in failed (${exception.code}): ${exception.message ?? 'no details'}'
+            ? 'Google sign-in failed (${exception.code}). Please try again.'
             : 'Google sign-in could not be completed.';
         _busy = false;
       });
-    } on HandshakeException catch (exception) {
+    } on HandshakeException {
       if (!mounted) return;
-      final details = exception.toString();
-      debugPrint('Sign-in TLS handshake failed: $details');
+      debugPrint('Sign-in TLS handshake failed.');
       setState(() {
-        _message = kDebugMode ? 'TLS certificate check failed: $details' : 'Could not verify the server certificate. Check the local development certificate setup.';
+        _message = kDebugMode ? 'TLS certificate check failed.' : 'Could not verify the server certificate. Check the local development certificate setup.';
         _busy = false;
       });
     } on FormatException {
@@ -300,60 +334,6 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
-  Future<void> _copySessionToken() async {
-    try {
-      final token = await widget.authService.readSessionToken();
-      if (!mounted) return;
-      if (token == null || token.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No saved session token to copy.')),
-        );
-        return;
-      }
-
-      await Clipboard.setData(ClipboardData(text: token));
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Session token copied. Treat it like a password.'),
-        ),
-      );
-    } on PlatformException {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not copy the session token.')),
-      );
-    }
-  }
-
-  Future<void> _printSessionToken() async {
-    if (!kDebugMode) return;
-    try {
-      final token = await widget.authService.readSessionToken();
-      if (!mounted) return;
-      if (token == null || token.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No saved session token to print.')),
-        );
-        return;
-      }
-
-      debugPrint('UPWARD_SESSION_TOKEN=$token');
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Session token printed to the debug console. Treat it like a password.',
-          ),
-        ),
-      );
-    } on PlatformException {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not read the session token.')),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final onboardingRepository = widget.onboardingRepository;
@@ -365,17 +345,19 @@ class _SignInScreenState extends State<SignInScreen> {
     }
     return Scaffold(
       appBar: AppBar(title: const Text('UPward')),
-      body: Center(
-        child: _loading
-            ? const CircularProgressIndicator()
-            : ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: _user == null ? _buildSignIn() : _buildSignedIn(),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: _user == null ? _buildSignIn() : _buildSignedIn(),
+                  ),
                 ),
               ),
-      ),
+            ),
     );
   }
 
@@ -401,7 +383,9 @@ class _SignInScreenState extends State<SignInScreen> {
         ),
         const SizedBox(height: 12),
         FilledButton(
-          onPressed: _busy || _birthDate == null ? null : _signIn,
+          onPressed: _busy || _birthDate == null || !_acceptedTerms
+              ? null
+              : _signIn,
           child: _busy
               ? const SizedBox(
                   width: 20,
@@ -410,12 +394,27 @@ class _SignInScreenState extends State<SignInScreen> {
                 )
               : const Text('Continue with Google'),
         ),
-        Align(
-          alignment: Alignment.center,
-          child: TextButton(
-            onPressed: _showPrivacyNotice,
-            child: const Text('Privacy Notice'),
-          ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _acceptedTerms,
+          onChanged: (value) {
+            setState(() => _acceptedTerms = value ?? false);
+          },
+          title: const Text('I agree to the Terms of Use (development draft)'),
+          controlAffinity: ListTileControlAffinity.leading,
+        ),
+        Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            TextButton(
+              onPressed: _showTerms,
+              child: const Text('Read Terms of Use'),
+            ),
+            TextButton(
+              onPressed: _showPrivacyNotice,
+              child: const Text('Privacy Notice'),
+            ),
+          ],
         ),
         if (_message != null) ...[
           const SizedBox(height: 16),
@@ -435,18 +434,6 @@ class _SignInScreenState extends State<SignInScreen> {
           style: Theme.of(context).textTheme.titleLarge,
         ),
         const SizedBox(height: 20),
-        if (kDebugMode) ...[
-          OutlinedButton(
-            onPressed: _busy ? null : _copySessionToken,
-            child: const Text('Copy session token (debug only)'),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: _busy ? null : _printSessionToken,
-            child: const Text('Print session token (debug only)'),
-          ),
-          const SizedBox(height: 12),
-        ],
         OutlinedButton(
           onPressed: _busy ? null : _signOut,
           child: _busy

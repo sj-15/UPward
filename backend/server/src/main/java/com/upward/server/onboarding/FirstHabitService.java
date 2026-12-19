@@ -11,6 +11,7 @@ import java.util.UUID;
 @Service
 class FirstHabitService {
     private static final int MAX_NAME_LENGTH = 120;
+    private static final int MAX_DESCRIPTION_LENGTH = 1000;
     private static final int MAX_UNIT_LENGTH = 40;
 
     private final FirstHabitRepository habitRepository;
@@ -50,6 +51,8 @@ class FirstHabitService {
         }
         if (request.name() == null || request.name().isBlank()
                 || request.name().trim().length() > MAX_NAME_LENGTH
+                || request.description() != null
+                && request.description().trim().length() > MAX_DESCRIPTION_LENGTH
                 || request.unit() == null || request.unit().isBlank()
                 || request.unit().trim().length() > MAX_UNIT_LENGTH
                 || request.behaviourType() == null
@@ -74,6 +77,9 @@ class FirstHabitService {
         if (request.templateKey() != null) {
             HabitSuggestion suggestion = catalog.find(request.templateKey())
                     .orElseThrow(InvalidFirstHabitException::new);
+            if (!suggestion.domainKey().equals(request.domainKey())) {
+                throw new InvalidFirstHabitException();
+            }
             sourceTemplateKey = suggestion.templateKey();
             sourceTemplateVersion = suggestion.templateVersion();
         }

@@ -33,6 +33,12 @@ class OnboardingPersistencePostgresIntegrationTest {
     private FirstHabitRepository firstHabitRepository;
 
     @Autowired
+    private FirstHabitService firstHabitService;
+
+    @Autowired
+    private OnboardingService onboardingService;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     private UUID accountId;
@@ -90,6 +96,7 @@ class OnboardingPersistencePostgresIntegrationTest {
                     null,
                     "career",
                     "Solve a problem",
+                    "Practice a problem-solving skill.",
                     HabitBehaviourType.POSITIVE,
                     HabitMeasurementType.COUNT,
                     "problems",
@@ -100,12 +107,53 @@ class OnboardingPersistencePostgresIntegrationTest {
             firstHabitRepository.create(accountId, habit, null, null);
 
             assertTrue(firstHabitRepository.hasActiveHabits(accountId));
+            assertEquals("Practice a problem-solving skill.",
+                    firstHabitRepository.findAll(accountId).getFirst().description());
             assertFalse(firstHabitRepository.hasActiveHabits(otherAccountId));
             assertEquals(1, firstHabitRepository.findAll(accountId).size());
             assertTrue(firstHabitRepository.findAll(otherAccountId).isEmpty());
         } finally {
             jdbcTemplate.update("DELETE FROM accounts WHERE id = ?", otherAccountId);
         }
+    }
+
+    @Test
+    void customDomainOnlyHabitCanCompleteOnboarding() {
+        String customDomainKey = "custom:123e4567-e89b-12d3-a456-426614174000";
+        OnboardingState firstHabitStep = new OnboardingState(
+                Step.FIRST_HABIT,
+                List.of(new DomainSelection(customDomainKey, "Creative work")),
+                "Asia/Kolkata",
+                WeekStartDay.MONDAY,
+                "Prepare for interviews",
+                false);
+        onboardingRepository.save(accountId, firstHabitStep);
+
+        firstHabitService.create(accountId, new CreateFirstHabitRequest(
+                null,
+                customDomainKey,
+                "Practice a presentation",
+                "Rehearse a short presentation.",
+                HabitBehaviourType.POSITIVE,
+                HabitMeasurementType.COUNT,
+                "rehearsals",
+                BigDecimal.ONE,
+                HabitTargetOperator.AT_LEAST,
+                HabitScheduleKind.DAILY,
+                1));
+
+        OnboardingState complete = new OnboardingState(
+                Step.COMPLETE,
+                firstHabitStep.selectedDomains(),
+                firstHabitStep.timeZoneId(),
+                firstHabitStep.weekStartDay(),
+                firstHabitStep.primaryObjective(),
+                false);
+        assertEquals(complete, onboardingService.save(accountId, complete));
+        assertTrue(firstHabitRepository.hasActiveHabits(accountId));
+        assertEquals(customDomainKey, firstHabitRepository.findAll(accountId).getFirst().domainKey());
+        assertEquals("Rehearse a short presentation.",
+                firstHabitRepository.findAll(accountId).getFirst().description());
     }
 
     private void insertAccount(UUID id) {

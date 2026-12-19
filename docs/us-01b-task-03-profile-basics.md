@@ -31,3 +31,8 @@ message. The objective is trimmed and limited to 500 characters. User-entered va
 5. Enter an invalid time-zone ID and confirm the server rejects it while the form displays a correction message.
 
 Formatting, static analysis, and Android debug build are the local checks for this task. Automated tests were not added or run.
+
+FR-ONB-03 locale decision: date display and currency are initialized from the Android device locale and remain
+editable in S-23 profile settings; they are outside the S-03 onboarding form. Date-of-birth API values remain ISO
+`YYYY-MM-DD`. Currency values use an ISO 4217 code, with no implicit conversion. See
+[`us-01b-approval-fixes.md`](us-01b-approval-fixes.md).

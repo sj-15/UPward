@@ -22,13 +22,14 @@ class FirstHabitRepository {
         UUID habitId = UUID.randomUUID();
         jdbcTemplate.update(
                 "INSERT INTO user_habits "
-                        + "(id, account_id, domain_key, name, behaviour_type, measurement_type, unit, "
+                        + "(id, account_id, domain_key, name, description, behaviour_type, measurement_type, unit, "
                         + "target, target_operator, schedule_kind, frequency_count, source_template_key, "
-                        + "source_template_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "source_template_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 habitId,
                 accountId,
                 request.domainKey(),
                 request.name().trim(),
+                normalizedDescription(request.description()),
                 request.behaviourType().name(),
                 request.measurementType().name(),
                 request.unit().trim(),
@@ -43,7 +44,7 @@ class FirstHabitRepository {
 
     List<FirstHabitResponse> findAll(UUID accountId) {
         return jdbcTemplate.query(
-                "SELECT id, domain_key, name, behaviour_type, measurement_type, unit, target, "
+                "SELECT id, domain_key, name, description, behaviour_type, measurement_type, unit, target, "
                         + "target_operator, schedule_kind, frequency_count, source_template_key, "
                         + "source_template_version, created_at FROM user_habits "
                         + "WHERE account_id = ? ORDER BY created_at, id",
@@ -51,6 +52,7 @@ class FirstHabitRepository {
                         result.getObject("id", UUID.class),
                         result.getString("domain_key"),
                         result.getString("name"),
+                        result.getString("description"),
                         HabitBehaviourType.valueOf(result.getString("behaviour_type")),
                         HabitMeasurementType.valueOf(result.getString("measurement_type")),
                         result.getString("unit"),
@@ -74,7 +76,7 @@ class FirstHabitRepository {
 
     private FirstHabitResponse findOne(UUID accountId, UUID habitId) {
         List<FirstHabitResponse> habits = jdbcTemplate.query(
-                "SELECT id, domain_key, name, behaviour_type, measurement_type, unit, target, "
+                "SELECT id, domain_key, name, description, behaviour_type, measurement_type, unit, target, "
                         + "target_operator, schedule_kind, frequency_count, source_template_key, "
                         + "source_template_version, created_at FROM user_habits "
                         + "WHERE account_id = ? AND id = ?",
@@ -82,6 +84,7 @@ class FirstHabitRepository {
                         result.getObject("id", UUID.class),
                         result.getString("domain_key"),
                         result.getString("name"),
+                        result.getString("description"),
                         HabitBehaviourType.valueOf(result.getString("behaviour_type")),
                         HabitMeasurementType.valueOf(result.getString("measurement_type")),
                         result.getString("unit"),
@@ -95,5 +98,9 @@ class FirstHabitRepository {
                 accountId,
                 habitId);
         return habits.getFirst();
+    }
+
+    private static String normalizedDescription(String description) {
+        return description == null || description.isBlank() ? null : description.trim();
     }
 }

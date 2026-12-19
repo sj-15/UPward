@@ -24,6 +24,7 @@ class FirstHabitScreen extends StatefulWidget {
 
 class _FirstHabitScreenState extends State<FirstHabitScreen> {
   final _nameController = TextEditingController();
+  final _descriptionController = TextEditingController();
   final _unitController = TextEditingController();
   final _targetController = TextEditingController();
   final _frequencyController = TextEditingController();
@@ -32,6 +33,7 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
   List<FirstHabit> _habits = [];
   String? _domainKey;
   String? _templateKey;
+  String? _templateDomainKey;
   HabitBehaviourType _behaviourType = HabitBehaviourType.positive;
   HabitMeasurementType _measurementType = HabitMeasurementType.count;
   HabitTargetOperator _targetOperator = HabitTargetOperator.atLeast;
@@ -55,6 +57,7 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _descriptionController.dispose();
     _unitController.dispose();
     _targetController.dispose();
     _frequencyController.dispose();
@@ -89,8 +92,10 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
   void _editSuggestion(HabitSuggestion suggestion) {
     setState(() {
       _templateKey = suggestion.templateKey;
+      _templateDomainKey = suggestion.domainKey;
       _domainKey = suggestion.domainKey;
       _nameController.text = suggestion.name;
+      _descriptionController.text = suggestion.description;
       _unitController.text = suggestion.unit;
       _targetController.text = _formatNumber(suggestion.target);
       _frequencyController.text = suggestion.frequencyCount.toString();
@@ -107,8 +112,10 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
   void _makeOwn() {
     setState(() {
       _templateKey = null;
+      _templateDomainKey = null;
       _domainKey = widget.initialState.selectedDomains.first.domainKey;
       _nameController.clear();
+      _descriptionController.clear();
       _unitController.text = 'times';
       _targetController.text = '1';
       _frequencyController.text = '1';
@@ -127,12 +134,14 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
     setState(() {
       _editing = false;
       _templateKey = null;
+      _templateDomainKey = null;
       _error = null;
     });
   }
 
   Future<void> _saveHabit() async {
     final name = _nameController.text.trim();
+    final description = _descriptionController.text.trim();
     final unit = _unitController.text.trim();
     final target = double.tryParse(_targetController.text.trim());
     final frequencyCount = _scheduleKind == HabitScheduleKind.daily
@@ -140,6 +149,12 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
         : int.tryParse(_frequencyController.text.trim());
     if (name.isEmpty) {
       setState(() => _error = 'Enter a habit name.');
+      return;
+    }
+    if (description.length > 1000) {
+      setState(
+        () => _error = 'Keep the description to 1,000 characters or fewer.',
+      );
       return;
     }
     if (_domainKey == null ||
@@ -175,6 +190,7 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
           templateKey: _templateKey,
           domainKey: _domainKey!,
           name: name,
+          description: description,
           behaviourType: _behaviourType,
           measurementType: _measurementType,
           unit: unit,
@@ -190,6 +206,7 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
         _saving = false;
         _editing = false;
         _templateKey = null;
+        _templateDomainKey = null;
         _notice = 'Habit added.';
       });
     } on OnboardingException catch (exception) {
@@ -419,6 +436,19 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(labelText: 'Habit name'),
             ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('first-habit-description'),
+              controller: _descriptionController,
+              maxLength: 1000,
+              maxLines: 3,
+              enabled: !_saving,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Description (optional)',
+                hintText: 'Add helpful context for this habit',
+              ),
+            ),
             DropdownMenu<String>(
               initialSelection: _domainKey,
               label: const Text('Domain'),
@@ -432,7 +462,12 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
                   )
                   .toList(growable: false),
               onSelected: (value) {
-                if (value != null) setState(() => _domainKey = value);
+                if (value != null) {
+                  setState(() {
+                    _domainKey = value;
+                    if (value != _templateDomainKey) _templateKey = null;
+                  });
+                }
               },
             ),
             const SizedBox(height: 12),
@@ -595,8 +630,14 @@ class _FirstHabitScreenState extends State<FirstHabitScreen> {
     key: ValueKey('first-habit-${habit.id}'),
     child: ListTile(
       title: Text(habit.name),
-      subtitle: Text(
-        '${_domainNameByKey(habit.domainKey)} · ${_summaryHabit(habit)}',
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${_domainNameByKey(habit.domainKey)} \u00b7 ${_summaryHabit(habit)}',
+          ),
+          if (habit.description?.isNotEmpty ?? false) Text(habit.description!),
+        ],
       ),
       leading: const Icon(Icons.check_circle_outline),
     ),

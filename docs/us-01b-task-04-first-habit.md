@@ -4,7 +4,10 @@
 
 Added the first-habit step after profile basics. Suggestions are filtered to the user's selected built-in domains. A user can open a suggestion, edit its name, domain, behaviour, measurement, unit, target, rule, and schedule, then save it. A custom-only domain still has the Make my own path even when no suggestions are available. More than one habit can be added.
 
-Saved habits contain a copy of the submitted values. The template key and version are retained as provenance only; editing a suggestion does not keep the habit linked to a mutable template. Habits are scoped to the authenticated account and cascade-delete with that account.
+Saved habits contain a copy of the submitted values, including an optional editable description prefilled from a
+suggestion. The template key and version are retained as provenance only when the saved domain matches the source
+template; changing to another selected domain turns the configuration into an independent custom habit without
+template provenance. Habits are scoped to the authenticated account and cascade-delete with that account.
 
 The onboarding route now opens S-04 when the saved step is `FIRST_HABIT`. This task does not add completion, skip, or Today navigation; those belong to Task 5.
 
@@ -14,6 +17,7 @@ The onboarding route now opens S-04 when the saved step is `FIRST_HABIT`. This t
 - `GET /api/onboarding/first-habits` returns the signed-in user's saved habits.
 - `POST /api/onboarding/first-habits` validates and saves a habit while the onboarding step is `FIRST_HABIT`.
 - Flyway migration `V4__create_first_habits.sql` creates `user_habits` with enum, target, schedule, and template provenance constraints.
+- Flyway migration V6 adds optional habit description storage for adoption and custom creation.
 - The initial versioned catalog contains career problem practice, health gym sessions, and knowledge reading suggestions. Other built-in and custom domains remain usable through custom habit creation.
 
 ## Files

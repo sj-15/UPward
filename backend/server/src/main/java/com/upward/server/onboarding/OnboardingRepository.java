@@ -36,6 +36,14 @@ class OnboardingRepository {
                 : withDomains(headers.getFirst(), findDomains(accountId));
     }
 
+    OnboardingState findForUpdate(UUID accountId) {
+        jdbcTemplate.queryForObject(
+                "SELECT id FROM accounts WHERE id = ? FOR UPDATE",
+                UUID.class,
+                accountId);
+        return find(accountId);
+    }
+
     Set<String> selectedDomainKeys(UUID accountId) {
         return Set.copyOf(findDomains(accountId).stream().map(DomainSelection::domainKey).toList());
     }

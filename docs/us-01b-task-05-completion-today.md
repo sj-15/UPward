@@ -37,4 +37,4 @@ Today is a read-only first-run screen. It shows the user's primary objective and
 3. Call `PUT /api/onboarding` with `COMPLETE` and `skipForNow: false` for an account without habits; confirm HTTP 400. Confirm `skipForNow: true` on a non-complete step also returns HTTP 400.
 4. Restart the app with a completed account and confirm it opens Today. Confirm a skipped account shows the empty state.
 
-Flutter tests and analysis pass. Maven tests pass against a dedicated disposable PostgreSQL database, including all five Flyway migrations and the onboarding account-isolation cases. Android native tests pass, and the debug APK builds and installs on the connected device. A signed-in end-to-end device walkthrough still requires an interactive Google sign-in.
+See [`us-01b-approval-fixes.md`](us-01b-approval-fixes.md) for review fixes, locale defaults, export inventory, and privacy/terms scope.

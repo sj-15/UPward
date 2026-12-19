@@ -9,6 +9,7 @@ import 'package:upward_mobile/onboarding/domain_selection_screen.dart';
 import 'package:upward_mobile/onboarding/first_habit_screen.dart';
 import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 import 'package:upward_mobile/onboarding/onboarding_state.dart';
+import 'package:upward_mobile/today/today_screen.dart';
 
 const _habit = {
   'id': 'ba7446ba-fd68-45b1-b2ed-6ce49c824311',
@@ -34,6 +35,89 @@ OnboardingRepository _repository(
 );
 
 void main() {
+  testWidgets('template description is copied, editable, and saved', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    Map<String, dynamic>? postedPayload;
+    final repository = _repository((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('suggestions')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'templateKey': 'career.solve_problem',
+              'templateVersion': 1,
+              'domainKey': 'career',
+              'name': 'Solve a problem',
+              'description': 'Practice a problem-solving skill.',
+              'behaviourType': 'POSITIVE',
+              'measurementType': 'COUNT',
+              'unit': 'problems',
+              'target': 1,
+              'targetOperator': 'AT_LEAST',
+              'scheduleKind': 'DAILY',
+              'frequencyCount': 1,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' &&
+          request.url.path.endsWith('first-habits')) {
+        return http.Response('[]', 200);
+      }
+      if (request.method == 'POST' &&
+          request.url.path.endsWith('first-habits')) {
+        postedPayload = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({..._habit, 'description': postedPayload!['description']}),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    addTearDown(repository.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FirstHabitScreen(
+          initialState: _firstHabitState(),
+          repository: repository,
+          onSignOut: () async {},
+          onComplete: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use and edit'));
+    await tester.pumpAndSettle();
+
+    final descriptionField = tester.widget<TextField>(
+      find.byKey(const ValueKey('first-habit-description')),
+    );
+    expect(
+      descriptionField.controller!.text,
+      'Practice a problem-solving skill.',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('first-habit-description')),
+      'Practice one interview question.',
+    );
+    final addButton = find.widgetWithText(FilledButton, 'Add habit');
+    await tester.ensureVisible(addButton);
+    await tester.pumpAndSettle();
+    await tester.pumpAndSettle();
+    await tester.tap(addButton);
+    await tester.pumpAndSettle();
+
+    expect(postedPayload?['templateKey'], 'career.solve_problem');
+    expect(postedPayload?['description'], 'Practice one interview question.');
+    expect(find.text('Practice one interview question.'), findsOneWidget);
+  });
+
   testWidgets('skip persists an explicit choice when there are no habits', (
     tester,
   ) async {
@@ -256,7 +340,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.widgetWithText(FilledButton, 'Done'));
     await tester.tap(find.widgetWithText(FilledButton, 'Done'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 100));
 
     expect(savedPayload?['currentStep'], 'COMPLETE');
     expect(savedPayload?['skipForNow'], isFalse);
@@ -264,19 +349,25 @@ void main() {
     expect(find.text('Solve a problem'), findsOneWidget);
   });
 
-  testWidgets('custom-domain-only first-habit flow works without suggestions', (
+  testWidgets('custom-domain-only habit completes and appears on Today', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const customDomainKey = 'custom:123e4567-e89b-12d3-a456-426614174000';
+    Map<String, dynamic>? postedHabit;
+    Map<String, dynamic>? savedOnboarding;
+    Map<String, dynamic>? savedHabit;
+    OnboardingState? completedState;
     final repository = _repository((request) async {
       if (request.method == 'GET' && request.url.path == '/api/onboarding') {
         return http.Response(
           jsonEncode(
             _firstHabitJson(
               domains: const [
-                {
-                  'domainKey': 'custom:123e4567-e89b-12d3-a456-426614174000',
-                  'customName': 'Creative work',
-                },
+                {'domainKey': customDomainKey, 'customName': 'Creative work'},
               ],
             ),
           ),
@@ -288,16 +379,54 @@ void main() {
       }
       if (request.method == 'GET' &&
           request.url.path.endsWith('first-habits')) {
-        return http.Response('[]', 200);
+        return http.Response(
+          jsonEncode(savedHabit == null ? [] : [savedHabit]),
+          200,
+        );
+      }
+      if (request.method == 'POST' &&
+          request.url.path.endsWith('first-habits')) {
+        postedHabit = jsonDecode(request.body) as Map<String, dynamic>;
+        savedHabit = {
+          ..._habit,
+          'id': 'cba23f69-8c03-455b-a9d1-54b346784fe3',
+          'domainKey': postedHabit!['domainKey'],
+          'name': postedHabit!['name'],
+          'description': postedHabit!['description'],
+          'sourceTemplateKey': null,
+          'sourceTemplateVersion': null,
+        };
+        return http.Response(jsonEncode(savedHabit), 200);
+      }
+      if (request.method == 'PUT' && request.url.path == '/api/onboarding') {
+        savedOnboarding = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            ...savedOnboarding!,
+            'selectedDomains': [
+              {'domainKey': customDomainKey, 'customName': 'Creative work'},
+            ],
+          }),
+          200,
+        );
       }
       return http.Response('not found', 404);
     });
     addTearDown(repository.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: DomainSelectionScreen(
+        home: FirstHabitScreen(
+          initialState: _firstHabitState(
+            domains: const [
+              OnboardingDomainSelection(
+                domainKey: customDomainKey,
+                customName: 'Creative work',
+              ),
+            ],
+          ),
           repository: repository,
           onSignOut: () async {},
+          onComplete: (state) => completedState = state,
         ),
       ),
     );
@@ -311,6 +440,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Habit name'), findsOneWidget);
     expect(find.text('Creative work'), findsAtLeastNWidgets(1));
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'Practice a presentation',
+    );
+    await tester.ensureVisible(find.text('Add habit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add habit'));
+    await tester.pumpAndSettle();
+    expect(postedHabit?['domainKey'], customDomainKey);
+    expect(postedHabit?['templateKey'], isNull);
+    expect(find.text('Practice a presentation'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Done'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(savedOnboarding?['currentStep'], 'COMPLETE');
+    expect(savedOnboarding?['skipForNow'], isFalse);
+    expect(completedState, isNotNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TodayScreen(
+          initialState: completedState!,
+          repository: repository,
+          onSignOut: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Practice a presentation'), findsOneWidget);
+    expect(find.textContaining('Creative work'), findsOneWidget);
   });
 }
 

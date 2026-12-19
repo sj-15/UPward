@@ -47,6 +47,7 @@ class FirstHabitServiceTest {
                 "career.solve_problem",
                 "career",
                 "Solve two problems",
+                "Practice for an interview",
                 HabitBehaviourType.POSITIVE,
                 HabitMeasurementType.COUNT,
                 "problems",
@@ -55,7 +56,7 @@ class FirstHabitServiceTest {
                 HabitScheduleKind.DAILY,
                 1);
         FirstHabitResponse saved = new FirstHabitResponse(
-                UUID.randomUUID(), "career", edited.name(), edited.behaviourType(),
+                UUID.randomUUID(), "career", edited.name(), edited.description(), edited.behaviourType(),
                 edited.measurementType(), edited.unit(), edited.target(), edited.targetOperator(),
                 edited.scheduleKind(), edited.frequencyCount(), "career.solve_problem", 1, Instant.now());
         when(habitRepository.create(accountId, edited, "career.solve_problem", 1)).thenReturn(saved);
@@ -63,6 +64,7 @@ class FirstHabitServiceTest {
         FirstHabitResponse result = service.create(accountId, edited);
 
         assertEquals("Solve two problems", result.name());
+        assertEquals("Practice for an interview", result.description());
         assertEquals(BigDecimal.valueOf(2), result.target());
         verify(habitRepository).create(accountId, edited, "career.solve_problem", 1);
     }
@@ -72,8 +74,23 @@ class FirstHabitServiceTest {
         when(onboardingService.get(accountId)).thenReturn(firstHabitState());
         when(onboardingRepository.selectedDomainKeys(accountId)).thenReturn(Set.of("career"));
         CreateFirstHabitRequest request = new CreateFirstHabitRequest(
-                null, "health", "Gym", HabitBehaviourType.POSITIVE, HabitMeasurementType.BOOLEAN,
+                null, "health", "Gym", null, HabitBehaviourType.POSITIVE, HabitMeasurementType.BOOLEAN,
                 "sessions", BigDecimal.ONE, HabitTargetOperator.AT_LEAST, HabitScheduleKind.DAILY, 1);
+
+        assertThrows(InvalidFirstHabitException.class, () -> service.create(accountId, request));
+
+        verify(habitRepository, never()).create(accountId, request, null, null);
+    }
+
+    @Test
+    void rejectsTemplateWhenSubmittedUnderAnotherSelectedDomain() {
+        when(onboardingService.get(accountId)).thenReturn(firstHabitState());
+        when(onboardingRepository.selectedDomainKeys(accountId)).thenReturn(Set.of("career", "health"));
+        when(catalog.find("career.solve_problem")).thenReturn(Optional.of(suggestion()));
+        CreateFirstHabitRequest request = new CreateFirstHabitRequest(
+                "career.solve_problem", "health", "Solve a problem", null, HabitBehaviourType.POSITIVE,
+                HabitMeasurementType.COUNT, "problems", BigDecimal.ONE, HabitTargetOperator.AT_LEAST,
+                HabitScheduleKind.DAILY, 1);
 
         assertThrows(InvalidFirstHabitException.class, () -> service.create(accountId, request));
 

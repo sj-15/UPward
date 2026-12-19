@@ -4,6 +4,7 @@ import com.upward.server.onboarding.OnboardingState.DomainSelection;
 import com.upward.server.onboarding.OnboardingState.Step;
 import com.upward.server.onboarding.OnboardingState.WeekStartDay;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DateTimeException;
 import java.time.ZoneId;
@@ -31,14 +32,25 @@ class OnboardingService {
         return repository.find(accountId);
     }
 
+    @Transactional
     OnboardingState save(UUID accountId, OnboardingState request) {
         validate(request);
+        OnboardingState persisted = repository.findForUpdate(accountId);
+        Step persistedStep = persisted == null ? Step.DOMAINS : persisted.currentStep();
+        if (!isAllowedTransition(persistedStep, request.currentStep())) {
+            throw new InvalidOnboardingStateException();
+        }
         if (request.currentStep() == Step.COMPLETE
                 && !request.skipForNow()
                 && !habitRepository.hasActiveHabits(accountId)) {
             throw new InvalidOnboardingStateException();
         }
         return repository.save(accountId, request);
+    }
+
+    private static boolean isAllowedTransition(Step persisted, Step requested) {
+        return requested.ordinal() >= persisted.ordinal()
+                && requested.ordinal() <= persisted.ordinal() + 1;
     }
 
     private static void validate(OnboardingState state) {

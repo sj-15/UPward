@@ -75,8 +75,10 @@ verification for your local setup.
 
 - State is account-scoped and server-persisted so a signed-in user can resume across app restarts and devices.
 - Saving currently requires connectivity. There is no local onboarding cache or offline merge policy in this task.
-- The state row is included in account erasure through cascading foreign keys. Export serialization must include these
-  fields when the later data-export story is implemented; this repository does not yet have an export endpoint.
+- The state row is included in account erasure through cascading foreign keys. Export must include all onboarding
+  state and domain selections, including custom-domain keys/names; it must also include first habits, optional
+  descriptions, and template provenance/version. The export endpoint is tracked separately and is not implemented
+  here. See [`us-01b-approval-fixes.md`](us-01b-approval-fixes.md) for the full FR-PRV-01 inventory.
 - A custom domain receives a stable UUID from the client. Domain screens and custom-domain UI are Task 2.
 - Time zone confirmation, step controls, first-habit data, skip choice, and final completion routing are outside Task 1.
 - Objective and custom-domain names are user content. The API does not log request bodies or these values.
