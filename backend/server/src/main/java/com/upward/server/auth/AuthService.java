@@ -12,7 +12,7 @@ import java.util.Base64;
 import java.util.UUID;
 
 @Service
-class AuthService {
+public class AuthService {
     private static final int TOKEN_BYTES = 32;
     private static final long SESSION_LIFETIME_SECONDS = 30L * 24 * 60 * 60;
 
@@ -53,9 +53,16 @@ class AuthService {
         return new AuthSessionResponse(token, expiresAt, new AuthenticatedUser(accountId));
     }
 
-    AuthenticatedUser authenticate(String bearerToken) {
+    public AuthenticatedUser authenticate(String bearerToken) {
         return repository.findActiveSession(sha256(requireToken(bearerToken)), Instant.now(clock))
                 .orElseThrow(InvalidSessionException::new);
+    }
+
+    public AuthenticatedUser authenticateAuthorization(String authorization) {
+        if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            throw new InvalidSessionException();
+        }
+        return authenticate(authorization.substring(7).trim());
     }
 
     void signOut(String bearerToken) {

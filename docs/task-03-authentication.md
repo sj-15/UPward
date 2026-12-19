@@ -16,6 +16,9 @@
 The server does not log the request body or birth date. Age rejection occurs before token verification and
 before any account/session database access. There are no birth date or age columns in the schema.
 
+Session tokens are never displayed, copied to the clipboard, or printed. App diagnostics use fixed messages and
+error codes only; request exception details are not written to logs because clients may include request metadata.
+
 ## Configuration and integration
 
 Set `GOOGLE_OAUTH_CLIENT_ID` in the local `.env` to the Google OAuth **web/server client ID** used as the
