@@ -1,0 +1,2 @@
+ALTER TABLE user_onboarding
+    ADD COLUMN skip_for_now BOOLEAN NOT NULL DEFAULT FALSE;

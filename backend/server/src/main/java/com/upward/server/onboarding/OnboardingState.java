@@ -7,12 +7,14 @@ public record OnboardingState(
         List<DomainSelection> selectedDomains,
         String timeZoneId,
         WeekStartDay weekStartDay,
-        String primaryObjective) {
+        String primaryObjective,
+        boolean skipForNow) {
 
     public enum Step {
         DOMAINS,
         BASICS,
-        FIRST_HABIT
+        FIRST_HABIT,
+        COMPLETE
     }
 
     public enum WeekStartDay {

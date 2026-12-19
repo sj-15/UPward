@@ -20,9 +20,11 @@ class OnboardingService {
     private static final int MAX_OBJECTIVE_LENGTH = 500;
 
     private final OnboardingRepository repository;
+    private final FirstHabitRepository habitRepository;
 
-    OnboardingService(OnboardingRepository repository) {
+    OnboardingService(OnboardingRepository repository, FirstHabitRepository habitRepository) {
         this.repository = repository;
+        this.habitRepository = habitRepository;
     }
 
     OnboardingState get(UUID accountId) {
@@ -31,6 +33,11 @@ class OnboardingService {
 
     OnboardingState save(UUID accountId, OnboardingState request) {
         validate(request);
+        if (request.currentStep() == Step.COMPLETE
+                && !request.skipForNow()
+                && !habitRepository.hasActiveHabits(accountId)) {
+            throw new InvalidOnboardingStateException();
+        }
         return repository.save(accountId, request);
     }
 
@@ -84,6 +91,14 @@ class OnboardingService {
         if (state.currentStep() == Step.FIRST_HABIT
                 && (state.timeZoneId() == null || state.primaryObjective() == null
                 || state.primaryObjective().isBlank())) {
+            throw new InvalidOnboardingStateException();
+        }
+        if (state.currentStep() == Step.COMPLETE
+                && (state.timeZoneId() == null || state.primaryObjective() == null
+                || state.primaryObjective().isBlank())) {
+            throw new InvalidOnboardingStateException();
+        }
+        if (state.skipForNow() && state.currentStep() != Step.COMPLETE) {
             throw new InvalidOnboardingStateException();
         }
     }

@@ -1,4 +1,4 @@
-enum OnboardingStep { domains, basics, firstHabit }
+enum OnboardingStep { domains, basics, firstHabit, complete }
 
 enum WeekStartDay { monday, sunday }
 
@@ -33,6 +33,7 @@ class OnboardingState {
     this.timeZoneId,
     this.weekStartDay = WeekStartDay.monday,
     this.primaryObjective,
+    this.skipForNow = false,
   });
 
   final OnboardingStep currentStep;
@@ -40,6 +41,7 @@ class OnboardingState {
   final String? timeZoneId;
   final WeekStartDay weekStartDay;
   final String? primaryObjective;
+  final bool skipForNow;
 
   Map<String, Object?> toJson() => {
     'currentStep': _stepValue(currentStep),
@@ -49,6 +51,7 @@ class OnboardingState {
     'timeZoneId': timeZoneId,
     'weekStartDay': weekStartDay.name.toUpperCase(),
     'primaryObjective': primaryObjective,
+    'skipForNow': skipForNow,
   };
 
   factory OnboardingState.fromJson(Map<String, dynamic> json) {
@@ -57,11 +60,13 @@ class OnboardingState {
     final zone = json['timeZoneId'];
     final weekStart = json['weekStartDay'];
     final objective = json['primaryObjective'];
+    final skipForNow = json['skipForNow'];
     if (step is! String ||
         domains is! List ||
         weekStart is! String ||
         (zone != null && zone is! String) ||
-        (objective != null && objective is! String)) {
+        (objective != null && objective is! String) ||
+        (skipForNow != null && skipForNow is! bool)) {
       throw const FormatException('Invalid onboarding state.');
     }
     final parsedStep = OnboardingStep.values.firstWhere(
@@ -85,6 +90,7 @@ class OnboardingState {
       timeZoneId: zone as String?,
       weekStartDay: parsedWeekStart,
       primaryObjective: objective as String?,
+      skipForNow: skipForNow as bool? ?? false,
     );
   }
 
@@ -92,5 +98,6 @@ class OnboardingState {
     OnboardingStep.domains => 'DOMAINS',
     OnboardingStep.basics => 'BASICS',
     OnboardingStep.firstHabit => 'FIRST_HABIT',
+    OnboardingStep.complete => 'COMPLETE',
   };
 }

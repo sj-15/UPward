@@ -33,3 +33,18 @@ The next step is intentionally left for Task 3.
 7. Confirm sign-out remains available and the screen follows both light and dark system themes.
 
 Formatting was applied with `dart format`. No automated tests were added or run for this task.
+
+## UI corrections
+
+The first Android run exposed a split Material implementation: the app root used the `material_ui` package while this
+screen used Flutter's `material.dart`. This left `AppBar` and dialog widgets without their expected localization
+ancestor. The app now uses Flutter's Material library consistently, the unused `material_ui` dependency was removed,
+and `uses-material-design` is enabled so standard Material icons are bundled. The progress label now explicitly says
+“Step 1 of 3”; the selected-domain count is shown separately so choosing domains does not appear to advance the step.
+
+After these corrections, `flutter analyze lib/main.dart lib/onboarding` reported no issues and
+`flutter build apk --debug` completed successfully.
+
+The custom-domain Create action also exposed an inherited-widget deactivation assertion on Android. Custom-domain
+entry now expands inline instead of opening and closing a dialog route. The screen validates the name in place and
+uses stable keys for domain rows and the create form so adding a row preserves the identity of neighboring widgets.

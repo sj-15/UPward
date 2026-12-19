@@ -4,10 +4,26 @@ import com.upward.sharedengine.MinimumPeriodEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.upward/device",
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "getTimeZoneOptions") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            result.success(
+                mapOf(
+                    "currentId" to TimeZone.getDefault().id,
+                    "availableIds" to TimeZone.getAvailableIDs().toList().sorted(),
+                ),
+            )
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.upward/shared_engine",
