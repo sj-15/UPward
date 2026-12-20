@@ -1,11 +1,61 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:upward_mobile/auth/auth_service.dart';
 import 'package:upward_mobile/main.dart';
+import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 
 void main() {
+  testWidgets('new authenticated accounts start at domain selection', (
+    tester,
+  ) async {
+    final service = AuthService(
+      baseUri: Uri.parse('https://localhost:8443'),
+      googleAuthenticator: _FakeGoogleAuthenticator(),
+      credentialStore: _StoredCredentialStore('test-session-token'),
+      httpClient: MockClient((request) async {
+        expect(request.url.path, '/api/auth/me');
+        return http.Response('{"id":"test-user"}', 200);
+      }),
+    );
+    final onboardingRepository = OnboardingRepository(
+      baseUri: Uri.parse('https://localhost:8443'),
+      readSessionToken: service.readSessionToken,
+      httpClient: MockClient((request) async {
+        expect(request.url.path, '/api/onboarding');
+        return http.Response(
+          jsonEncode({
+            'currentStep': 'DOMAINS',
+            'selectedDomains': <Object?>[],
+            'timeZoneId': null,
+            'weekStartDay': 'MONDAY',
+            'primaryObjective': null,
+            'skipForNow': false,
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(service.close);
+    addTearDown(onboardingRepository.close);
+
+    await tester.pumpWidget(
+      UpwardApp(
+        authService: service,
+        onboardingRepository: onboardingRepository,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('What do you want to grow?'), findsOneWidget);
+    expect(find.text('Step 1 of 3'), findsOneWidget);
+    expect(find.text('Career'), findsOneWidget);
+    expect(find.text('A few basics'), findsNothing);
+  });
+
   testWidgets('new users are prompted for age before Google sign-in', (
     tester,
   ) async {
