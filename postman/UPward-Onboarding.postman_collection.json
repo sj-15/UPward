@@ -1,0 +1,81 @@
+{
+  "info": {
+    "_postman_id": "4ab37c69-8df0-4414-9a7f-d157e904c025",
+    "name": "UPward Onboarding API",
+    "description": "Authenticated requests for reading and replacing the signed-in user's onboarding state.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{sessionToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Get onboarding state",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/onboarding"
+        },
+        "description": "Returns the authenticated caller's saved state, or the empty DOMAINS state for a new account. Returns 401 when the session token is missing, invalid, or expired."
+      },
+      "response": []
+    },
+    {
+      "name": "Replace onboarding state",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"currentStep\": \"BASICS\",\n  \"selectedDomains\": [\n    { \"domainKey\": \"career\", \"customName\": null },\n    { \"domainKey\": \"custom:123e4567-e89b-12d3-a456-426614174000\", \"customName\": \"Creative work\" }\n  ],\n  \"timeZoneId\": \"Asia/Kolkata\",\n  \"weekStartDay\": \"MONDAY\",\n  \"primaryObjective\": \"Prepare for interviews\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/onboarding"
+        },
+        "description": "Replaces the authenticated caller's complete onboarding state and returns the persisted representation. Invalid state returns 400 with {\"error\":\"invalid_onboarding_state\"}; an invalid or expired session returns 401."
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://localhost:18443",
+      "type": "string",
+      "description": "Base URL of the local API. Change this when targeting another server."
+    },
+    {
+      "key": "sessionToken",
+      "value": "",
+      "type": "string",
+      "description": "UPWARD session token for the account being tested. Keep populated tokens private."
+    }
+  ]
+}

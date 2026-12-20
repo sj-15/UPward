@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:upward_mobile/auth/auth_service.dart';
+import 'package:upward_mobile/onboarding/domain_selection_screen.dart';
+import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,15 +20,24 @@ void main() {
   const googleServerClientId = String.fromEnvironment(
     'GOOGLE_SERVER_CLIENT_ID',
   );
+  final baseUri = Uri.parse(apiBaseUri);
+  final apiHttpClient = _createApiHttpClient(localDevCaBase64);
+  final credentialStore = SecureSessionCredentialStore();
+  final authService = AuthService(
+    baseUri: baseUri,
+    googleAuthenticator: GoogleSignInAuthenticator(
+      serverClientId: googleServerClientId,
+    ),
+    credentialStore: credentialStore,
+    httpClient: apiHttpClient,
+  );
   runApp(
     UpwardApp(
-      authService: AuthService(
-        baseUri: Uri.parse(apiBaseUri),
-        googleAuthenticator: GoogleSignInAuthenticator(
-          serverClientId: googleServerClientId,
-        ),
-        credentialStore: SecureSessionCredentialStore(),
-        httpClient: _createApiHttpClient(localDevCaBase64),
+      authService: authService,
+      onboardingRepository: OnboardingRepository(
+        baseUri: baseUri,
+        readSessionToken: authService.readSessionToken,
+        httpClient: apiHttpClient,
       ),
     ),
   );
@@ -35,7 +46,8 @@ void main() {
 http.Client _createApiHttpClient(String localDevCaBase64) {
   if (kDebugMode) {
     debugPrint(
-        'Local development CA configured for API: ${localDevCaBase64.isNotEmpty}');
+      'Local development CA configured for API: ${localDevCaBase64.isNotEmpty}',
+    );
   }
   if (!kDebugMode || localDevCaBase64.isEmpty) {
     return http.Client();
@@ -47,25 +59,46 @@ http.Client _createApiHttpClient(String localDevCaBase64) {
 }
 
 class UpwardApp extends StatelessWidget {
-  const UpwardApp({required this.authService, super.key});
+  const UpwardApp({
+    required this.authService,
+    this.onboardingRepository,
+    super.key,
+  });
 
   final AuthService authService;
+  final OnboardingRepository? onboardingRepository;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'UPward',
-      theme:
-          ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal)),
-      home: SignInScreen(authService: authService),
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+      ),
+      darkTheme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.teal,
+          brightness: Brightness.dark,
+        ),
+      ),
+      themeMode: ThemeMode.system,
+      home: SignInScreen(
+        authService: authService,
+        onboardingRepository: onboardingRepository,
+      ),
     );
   }
 }
 
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({required this.authService, super.key});
+  const SignInScreen({
+    required this.authService,
+    this.onboardingRepository,
+    super.key,
+  });
 
   final AuthService authService;
+  final OnboardingRepository? onboardingRepository;
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -77,6 +110,7 @@ class _SignInScreenState extends State<SignInScreen> {
   String? _message;
   bool _loading = true;
   bool _busy = false;
+  bool _acceptedTerms = false;
 
   @override
   void initState() {
@@ -113,8 +147,7 @@ class _SignInScreenState extends State<SignInScreen> {
     } on HandshakeException {
       if (!mounted) return;
       setState(() {
-        _message =
-            'Could not verify the server certificate. Check the local development certificate setup.';
+        _message = 'Could not verify the server certificate. Check the local development certificate setup.';
         _loading = false;
       });
     } on FormatException {
@@ -148,12 +181,48 @@ class _SignInScreenState extends State<SignInScreen> {
       title: const Text('Privacy Notice'),
       content: const SingleChildScrollView(
         child: Text(
-          'Your date of birth is sent to the UPward server only to check '
-          'age eligibility and is not stored. Your Google account '
-          'identifier is stored to associate your account. The server '
-          'stores a hash of your UPward session token; the token itself '
-          'is kept in Android secure storage. This summarizes the '
-          'sign-in flow and is not a complete privacy notice.',
+          'Development build privacy notice\n\n'
+          'UPward sends your date of birth to its server to check that you '
+          'are at least 18. The server does not store the date of birth. '
+          'Google verifies your sign-in; UPward stores the Google account '
+          'identifier to associate your data with your account.\n\n'
+          'If you sign in, the app stores your UPward session credential in '
+          'Android secure storage. The server stores only a hash of that '
+          'credential. You can sign out to revoke it.\n\n'
+          'Onboarding data stored for your account includes selected '
+          'domains and custom-domain names, time zone, week-start day, '
+          'primary objective, and first-habit details such as name, domain, '
+          'behaviour, measurement, target, schedule, and template source. '
+          'The app sends this data to the UPward backend over HTTPS. The '
+          'onboarding flow does not connect external habit providers.\n\n'
+          'This development build does not provide in-app data export or '
+          'account deletion. Do not enter production-sensitive information. '
+          'Production privacy contact, hosting region, and retention details '
+          'will be published before production use.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _showTerms() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Terms of Use — development draft'),
+      content: const SingleChildScrollView(
+        child: Text(
+          'These draft terms apply to this development build. You must be '
+          'at least 18 to create an account. Use UPward only for your own '
+          'personal growth planning, keep your sign-in credentials private, '
+          'and enter only information you are allowed to provide. UPward is '
+          'not medical, mental-health, legal, or financial advice. This '
+          'draft is separate from the Privacy Notice and must be replaced '
+          'with the approved terms before production use.',
         ),
       ),
       actions: [
@@ -197,34 +266,29 @@ class _SignInScreenState extends State<SignInScreen> {
             : 'Sign-in could not be completed. Please try again.';
         _busy = false;
       });
-    } on http.ClientException catch (exception) {
+    } on http.ClientException {
       if (!mounted) return;
-      debugPrint('Sign-in API request failed: ${exception.message}');
+      debugPrint('Sign-in API request failed.');
       setState(() {
         _message = kDebugMode
-            ? 'Could not reach the UPward API: ${exception.message}'
+            ? 'Could not reach the UPward API.'
             : 'Sign-in could not be completed. Check your connection.';
         _busy = false;
       });
     } on PlatformException catch (exception) {
       if (!mounted) return;
-      debugPrint(
-        'Google sign-in platform error: ${exception.code}: ${exception.message}',
-      );
+      debugPrint('Google sign-in platform error: ${exception.code}.');
       setState(() {
         _message = kDebugMode
-            ? 'Google sign-in failed (${exception.code}): ${exception.message ?? 'no details'}'
+            ? 'Google sign-in failed (${exception.code}). Please try again.'
             : 'Google sign-in could not be completed.';
         _busy = false;
       });
-    } on HandshakeException catch (exception) {
+    } on HandshakeException {
       if (!mounted) return;
-      final details = exception.toString();
-      debugPrint('Sign-in TLS handshake failed: $details');
+      debugPrint('Sign-in TLS handshake failed.');
       setState(() {
-        _message = kDebugMode
-            ? 'TLS certificate check failed: $details'
-            : 'Could not verify the server certificate. Check the local development certificate setup.';
+        _message = kDebugMode ? 'TLS certificate check failed.' : 'Could not verify the server certificate. Check the local development certificate setup.';
         _busy = false;
       });
     } on FormatException {
@@ -272,19 +336,28 @@ class _SignInScreenState extends State<SignInScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final onboardingRepository = widget.onboardingRepository;
+    if (!_loading && _user != null && onboardingRepository != null) {
+      return DomainSelectionScreen(
+        repository: onboardingRepository,
+        onSignOut: _signOut,
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('UPward')),
-      body: Center(
-        child: _loading
-            ? const CircularProgressIndicator()
-            : ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: _user == null ? _buildSignIn() : _buildSignedIn(),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: _user == null ? _buildSignIn() : _buildSignedIn(),
+                  ),
                 ),
               ),
-      ),
+            ),
     );
   }
 
@@ -310,7 +383,9 @@ class _SignInScreenState extends State<SignInScreen> {
         ),
         const SizedBox(height: 12),
         FilledButton(
-          onPressed: _busy || _birthDate == null ? null : _signIn,
+          onPressed: _busy || _birthDate == null || !_acceptedTerms
+              ? null
+              : _signIn,
           child: _busy
               ? const SizedBox(
                   width: 20,
@@ -319,12 +394,27 @@ class _SignInScreenState extends State<SignInScreen> {
                 )
               : const Text('Continue with Google'),
         ),
-        Align(
-          alignment: Alignment.center,
-          child: TextButton(
-            onPressed: _showPrivacyNotice,
-            child: const Text('Privacy Notice'),
-          ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _acceptedTerms,
+          onChanged: (value) {
+            setState(() => _acceptedTerms = value ?? false);
+          },
+          title: const Text('I agree to the Terms of Use (development draft)'),
+          controlAffinity: ListTileControlAffinity.leading,
+        ),
+        Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            TextButton(
+              onPressed: _showTerms,
+              child: const Text('Read Terms of Use'),
+            ),
+            TextButton(
+              onPressed: _showPrivacyNotice,
+              child: const Text('Privacy Notice'),
+            ),
+          ],
         ),
         if (_message != null) ...[
           const SizedBox(height: 16),
@@ -339,8 +429,10 @@ class _SignInScreenState extends State<SignInScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('You are signed in.',
-            style: Theme.of(context).textTheme.titleLarge),
+        Text(
+          'You are signed in.',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
         const SizedBox(height: 20),
         OutlinedButton(
           onPressed: _busy ? null : _signOut,

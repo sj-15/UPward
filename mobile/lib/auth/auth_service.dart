@@ -185,6 +185,8 @@ class AuthService {
     return AuthUser.fromJson(body);
   }
 
+  Future<String?> readSessionToken() => _credentialStore.read();
+
   Future<void> signOut() async {
     final token = await _credentialStore.read();
     if (token != null && token.isNotEmpty) {
