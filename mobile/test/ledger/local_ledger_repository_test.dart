@@ -7,6 +7,21 @@ import 'package:upward_mobile/ledger/local_ledger_repository.dart';
 import 'package:upward_mobile/ledger/ledger_time_zone.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
 
+const _timeZoneId = 'Asia/Kolkata';
+
+({DateTime date, DateTime instant}) _currentOccurrence() {
+  final now = DateTime.now();
+  final date = LedgerTimeZone.today(_timeZoneId, instant: now);
+  return (
+    date: date,
+    instant: LedgerTimeZone.occurrenceForDate(
+      date: date,
+      now: now,
+      timeZoneId: _timeZoneId,
+    ),
+  );
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -53,27 +68,27 @@ void main() {
       );
 
       final ledger = LocalLedgerRepository(accountId: 'account-a');
-      final today = DateTime.now();
+      final occurrence = _currentOccurrence();
       await ledger.create(
         habit: booleanHabit,
         quantity: 1,
-        activityDate: today,
-        occurredAt: today,
-        sourceTimeZone: 'Asia/Kolkata',
+        activityDate: occurrence.date,
+        occurredAt: occurrence.instant,
+        sourceTimeZone: _timeZoneId,
       );
       await ledger.create(
         habit: countHabit,
         quantity: 1,
-        activityDate: today,
-        occurredAt: today,
-        sourceTimeZone: 'Asia/Kolkata',
+        activityDate: occurrence.date,
+        occurredAt: occurrence.instant,
+        sourceTimeZone: _timeZoneId,
       );
       await ledger.create(
         habit: quantityHabit,
         quantity: 10,
-        activityDate: today,
-        occurredAt: today,
-        sourceTimeZone: 'Asia/Kolkata',
+        activityDate: occurrence.date,
+        occurredAt: occurrence.instant,
+        sourceTimeZone: _timeZoneId,
       );
 
       final restored = await LocalLedgerRepository(accountId: 'account-a')
@@ -115,14 +130,14 @@ void main() {
       scheduleKind: HabitScheduleKind.daily,
       frequencyCount: 1,
     );
-    final today = DateTime.now();
+    final occurrence = _currentOccurrence();
 
     await LocalLedgerRepository(accountId: 'account-a').create(
       habit: habit,
       quantity: 1,
-      activityDate: today,
-      occurredAt: today,
-      sourceTimeZone: 'Asia/Kolkata',
+      activityDate: occurrence.date,
+      occurredAt: occurrence.instant,
+      sourceTimeZone: _timeZoneId,
     );
 
     expect(await LocalLedgerRepository(accountId: 'account-b').load(), isEmpty);
@@ -141,15 +156,24 @@ void main() {
       scheduleKind: HabitScheduleKind.daily,
       frequencyCount: 1,
     );
-    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    final now = DateTime.now();
+    final tomorrow = LedgerTimeZone.today(
+      _timeZoneId,
+      instant: now,
+    ).add(const Duration(days: 1));
+    final futureOccurrence = LedgerTimeZone.occurrenceForDate(
+      date: tomorrow,
+      now: now,
+      timeZoneId: _timeZoneId,
+    );
 
     await expectLater(
       LocalLedgerRepository(accountId: 'account-a').create(
         habit: habit,
         quantity: 1,
         activityDate: tomorrow,
-        occurredAt: tomorrow,
-        sourceTimeZone: 'Asia/Kolkata',
+        occurredAt: futureOccurrence,
+        sourceTimeZone: _timeZoneId,
       ),
       throwsA(
         isA<LocalLedgerException>().having(
@@ -254,22 +278,25 @@ void main() {
       scheduleKind: HabitScheduleKind.daily,
       frequencyCount: 1,
     );
-    final today = DateTime.now();
+    final occurrence = _currentOccurrence();
     final ledger = LocalLedgerRepository(accountId: 'account-a');
 
     await ledger.create(
       habit: habit,
       quantity: 10,
-      activityDate: today,
-      occurredAt: today,
-      sourceTimeZone: 'Asia/Kolkata',
+      activityDate: occurrence.date,
+      occurredAt: occurrence.instant,
+      sourceTimeZone: _timeZoneId,
     );
 
-    expect(await ledger.loadForHabitAndDate(habit.id, today), hasLength(1));
+    expect(
+      await ledger.loadForHabitAndDate(habit.id, occurrence.date),
+      hasLength(1),
+    );
     expect(
       await ledger.loadForHabitAndDate(
         habit.id,
-        today.subtract(const Duration(days: 1)),
+        occurrence.date.subtract(const Duration(days: 1)),
       ),
       isEmpty,
     );
@@ -291,13 +318,13 @@ void main() {
         frequencyCount: 1,
       );
       final ledger = LocalLedgerRepository(accountId: 'account-a');
-      final today = DateTime.now();
+      final occurrence = _currentOccurrence();
       final record = await ledger.create(
         habit: habit,
         quantity: 2,
-        activityDate: today,
-        occurredAt: today,
-        sourceTimeZone: 'Asia/Kolkata',
+        activityDate: occurrence.date,
+        occurredAt: occurrence.instant,
+        sourceTimeZone: _timeZoneId,
       );
 
       final edited = await ledger.editQuantity(
@@ -353,13 +380,13 @@ void main() {
       frequencyCount: 1,
     );
     final ledger = LocalLedgerRepository(accountId: 'account-a');
-    final today = DateTime.now();
+    final occurrence = _currentOccurrence();
     final record = await ledger.create(
       habit: habit,
       quantity: 1,
-      activityDate: today,
-      occurredAt: today,
-      sourceTimeZone: 'Asia/Kolkata',
+      activityDate: occurrence.date,
+      occurredAt: occurrence.instant,
+      sourceTimeZone: _timeZoneId,
     );
 
     final voided = await ledger.voidRecord(record.id);
@@ -372,7 +399,10 @@ void main() {
     expect(voided.modificationHistory.last.actor, 'account-a');
     expect(voided.modificationHistory.last.previousStatus, 'ACTIVE');
     expect(voided.modificationHistory.last.resultingStatus, 'VOIDED');
-    expect(await ledger.loadForHabitAndDate(habit.id, today), isEmpty);
+    expect(
+      await ledger.loadForHabitAndDate(habit.id, occurrence.date),
+      isEmpty,
+    );
   });
 
   test(
@@ -391,13 +421,13 @@ void main() {
         frequencyCount: 1,
       );
       final ledger = LocalLedgerRepository(accountId: 'account-a');
-      final now = DateTime.now();
+      final occurrence = _currentOccurrence();
       final created = await ledger.create(
         habit: habit,
         quantity: 2,
-        activityDate: now,
-        occurredAt: now,
-        sourceTimeZone: 'Asia/Kolkata',
+        activityDate: occurrence.date,
+        occurredAt: occurrence.instant,
+        sourceTimeZone: _timeZoneId,
       );
       final local = await ledger.editQuantity(
         recordId: created.id,

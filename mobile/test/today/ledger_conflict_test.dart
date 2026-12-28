@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:upward_mobile/ledger/local_ledger_repository.dart';
+import 'package:upward_mobile/ledger/ledger_time_zone.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
 import 'package:upward_mobile/today/ledger_conflict_screen.dart';
 
@@ -30,12 +31,19 @@ void main() {
   ) async {
     final ledger = LocalLedgerRepository(accountId: 'account-a');
     final now = DateTime.now();
+    const timeZoneId = 'Asia/Kolkata';
+    final today = LedgerTimeZone.today(timeZoneId, instant: now);
+    final occurrence = LedgerTimeZone.occurrenceForDate(
+      date: today,
+      now: now,
+      timeZoneId: timeZoneId,
+    );
     final created = await ledger.create(
       habit: _habit,
       quantity: 2,
-      activityDate: now,
-      occurredAt: now,
-      sourceTimeZone: 'Asia/Kolkata',
+      activityDate: today,
+      occurredAt: occurrence,
+      sourceTimeZone: timeZoneId,
     );
     final local = await ledger.editQuantity(
       recordId: created.id,
