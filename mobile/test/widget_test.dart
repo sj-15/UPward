@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -68,14 +68,16 @@ void main() {
     tester,
   ) async {
     const secret = 'private-test-session-secret';
+    var requestCount = 0;
     final service = AuthService(
       baseUri: Uri.parse('https://localhost:8443'),
       googleAuthenticator: _FakeGoogleAuthenticator('google-id-token'),
       credentialStore: _EmptyCredentialStore(),
-      httpClient: MockClient(
-        (_) async =>
-            throw http.ClientException('Authorization: Bearer $secret'),
-      ),
+      now: () => DateTime.now().toUtc().add(const Duration(days: 2)),
+      httpClient: MockClient((_) async {
+        requestCount++;
+        throw http.ClientException('Authorization: Bearer $secret');
+      }),
     );
     addTearDown(service.close);
 
@@ -91,13 +93,30 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.text('I agree to the Terms of Use (development draft)'),
+      );
       await tester.tap(
         find.text('I agree to the Terms of Use (development draft)'),
       );
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        isTrue,
+      );
+      await tester.ensureVisible(find.text('Continue with Google'));
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Continue with Google'),
+            )
+            .onPressed,
+        isNotNull,
+      );
       await tester.tap(find.text('Continue with Google'));
       await tester.pumpAndSettle();
 
+      expect(requestCount, 1);
       expect(debugMessages, ['Sign-in API request failed.']);
       expect(debugMessages.join('\n'), isNot(contains('authorization')));
       expect(debugMessages.join('\n'), isNot(contains(secret)));
@@ -162,7 +181,13 @@ class _EmptyCredentialStore implements SessionCredentialStore {
   Future<String?> read() async => null;
 
   @override
+  Future<String?> readAccountId() async => null;
+
+  @override
   Future<void> write(String token) async {}
+
+  @override
+  Future<void> writeAccountId(String accountId) async {}
 
   @override
   Future<void> delete() async {}
@@ -177,7 +202,13 @@ class _StoredCredentialStore implements SessionCredentialStore {
   Future<String?> read() async => token;
 
   @override
+  Future<String?> readAccountId() async => null;
+
+  @override
   Future<void> write(String value) async {}
+
+  @override
+  Future<void> writeAccountId(String accountId) async {}
 
   @override
   Future<void> delete() async {}

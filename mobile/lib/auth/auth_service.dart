@@ -15,6 +15,10 @@ abstract interface class SessionCredentialStore {
 
   Future<void> write(String token);
 
+  Future<String?> readAccountId();
+
+  Future<void> writeAccountId(String accountId);
+
   Future<void> delete();
 }
 
@@ -54,6 +58,7 @@ class SecureSessionCredentialStore implements SessionCredentialStore {
     : _storage = storage ?? const FlutterSecureStorage();
 
   static const _tokenKey = 'upward_session_token';
+  static const _accountIdKey = 'upward_session_account_id';
   final FlutterSecureStorage _storage;
 
   @override
@@ -64,7 +69,17 @@ class SecureSessionCredentialStore implements SessionCredentialStore {
       _storage.write(key: _tokenKey, value: token);
 
   @override
-  Future<void> delete() => _storage.delete(key: _tokenKey);
+  Future<String?> readAccountId() => _storage.read(key: _accountIdKey);
+
+  @override
+  Future<void> writeAccountId(String accountId) =>
+      _storage.write(key: _accountIdKey, value: accountId);
+
+  @override
+  Future<void> delete() async {
+    await _storage.delete(key: _tokenKey);
+    await _storage.delete(key: _accountIdKey);
+  }
 }
 
 class AuthUser {
@@ -158,6 +173,7 @@ class AuthService {
     }
     final user = AuthUser.fromJson(body['user'] as Map<String, dynamic>);
     await _credentialStore.write(body['token'] as String);
+    await _credentialStore.writeAccountId(user.id);
     return user;
   }
 
@@ -166,10 +182,19 @@ class AuthService {
     if (token == null || token.isEmpty) {
       return null;
     }
-    final response = await _httpClient.get(
-      _endpoint('/api/auth/me'),
-      headers: {'authorization': 'Bearer $token'},
-    );
+    final cachedAccountId = await _credentialStore.readAccountId();
+    late final http.Response response;
+    try {
+      response = await _httpClient.get(
+        _endpoint('/api/auth/me'),
+        headers: {'authorization': 'Bearer $token'},
+      );
+    } on http.ClientException {
+      if (cachedAccountId != null && cachedAccountId.isNotEmpty) {
+        return AuthUser(id: cachedAccountId);
+      }
+      rethrow;
+    }
     if (response.statusCode == 401) {
       await _credentialStore.delete();
       return null;
@@ -182,7 +207,9 @@ class AuthService {
     if (body is! Map<String, dynamic>) {
       throw const AuthException('invalid_server_response');
     }
-    return AuthUser.fromJson(body);
+    final user = AuthUser.fromJson(body);
+    await _credentialStore.writeAccountId(user.id);
+    return user;
   }
 
   Future<String?> readSessionToken() => _credentialStore.read();
