@@ -1,11 +1,13 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:upward_mobile/ledger/local_activity_record.dart';
 import 'package:upward_mobile/ledger/local_ledger_repository.dart';
 import 'package:upward_mobile/ledger/ledger_time_zone.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
+
+import '../support/test_ledger_database.dart';
+
 import 'package:upward_mobile/today/ledger_conflict_screen.dart';
 
 const _habit = FirstHabit(
@@ -22,14 +24,15 @@ const _habit = FirstHabit(
 );
 
 void main() {
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await TestLedgerDatabase.reset();
   });
 
   testWidgets('shows both versions and queues an explicit server resolution', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'account-a');
+    final ledger = testLedger('account-a');
     final now = DateTime.now();
     const timeZoneId = 'Asia/Kolkata';
     final today = LedgerTimeZone.today(timeZoneId, instant: now);
@@ -38,24 +41,40 @@ void main() {
       now: now,
       timeZoneId: timeZoneId,
     );
-    final created = await ledger.create(
-      habit: _habit,
-      quantity: 2,
-      activityDate: today,
-      occurredAt: occurrence,
+    final localRecord = LocalActivityRecord(
+      id: 'record-1',
+      accountId: 'account-a',
+      habitId: _habit.id,
+      localActivityDate: today.toIso8601String().split('T').first,
+      occurrenceInstant: occurrence.toUtc().toIso8601String(),
+      recordedInstant: now.toUtc().toIso8601String(),
       sourceTimeZone: timeZoneId,
-    );
-    final local = await ledger.editQuantity(
-      recordId: created.id,
-      habit: _habit,
       quantity: 5,
+      unit: _habit.unit,
+      source: LocalActivitySource.manual,
+      verificationStatus: LocalVerificationStatus.userReported,
+      status: LocalActivityStatus.active,
+      modificationHistory: const [],
+      version: 2,
     );
-    await ledger.captureConflict(
-      conflictId: 'conflict-1',
-      recordId: created.id,
-      localRecord: local.toJson(),
-      remoteRecord: {...created.toJson(), 'quantity': 7, 'version': 4},
+    final remoteRecord = {...localRecord.toJson(), 'quantity': 7, 'version': 4};
+    final conflict = LocalLedgerConflict(
+      id: 'conflict-1',
+      recordId: localRecord.id,
       expectedVersion: 1,
+      remoteVersion: 4,
+      localRecord: Map<String, dynamic>.from(localRecord.toJson()),
+      remoteRecord: Map<String, dynamic>.from(remoteRecord),
+      resolving: false,
+    );
+    await tester.runAsync(
+      () => TestLedgerDatabase.seedState('account-a', {
+        'records': [localRecord.toJson()],
+        'outbox': <Map<String, Object?>>[],
+        'remoteSnapshots': <Map<String, Object?>>[],
+        'conflicts': [conflict.toJson()],
+        'cursor': 0,
+      }),
     );
 
     await tester.pumpWidget(
@@ -67,18 +86,21 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(
+      tester,
+      find.textContaining('This device: 5 problems'),
+    );
 
     expect(find.text('This device: 5 problems · Active'), findsOneWidget);
     expect(find.text('Server: 7 problems · Active'), findsOneWidget);
     await tester.tap(find.text('Use server version'));
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(
+      tester,
+      find.text('Resolution is waiting to sync.'),
+    );
 
     expect(find.text('Resolution is waiting to sync.'), findsOneWidget);
-    final prefs = await SharedPreferences.getInstance();
-    final operations = jsonDecode(
-      prefs.getString('upward.localLedger.account-a.outbox.v1')!,
-    ) as List;
+    final operations = await ledger.loadPendingOperations();
     expect(operations.single['operationType'], 'RESOLVE');
     expect(operations.single['expectedVersion'], 4);
     expect((await ledger.load()).single.quantity, 7);

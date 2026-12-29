@@ -69,12 +69,11 @@ class _RecordHistoryScreenState extends State<RecordHistoryScreen> {
     if (quantity == null || quantity == record.quantity) return;
 
     try {
-      final updated = await widget.ledgerRepository.editQuantity(
+      await widget.ledgerRepository.editQuantity(
         recordId: record.id,
         habit: widget.habit,
         quantity: quantity,
       );
-      await widget.ledgerRepository.queueEdit(updated);
       await _loadRecords();
       await widget.onRecordsChanged();
     } on LocalLedgerException catch (exception) {
@@ -86,8 +85,7 @@ class _RecordHistoryScreenState extends State<RecordHistoryScreen> {
 
   Future<void> _voidRecord(LocalActivityRecord record) async {
     try {
-      final updated = await widget.ledgerRepository.voidRecord(record.id);
-      await widget.ledgerRepository.queueVoid(updated);
+      await widget.ledgerRepository.voidRecord(record.id);
       await _loadRecords();
       await widget.onRecordsChanged();
     } on LocalLedgerException catch (exception) {

@@ -93,6 +93,52 @@ class LedgerServiceTest {
     }
 
     @Test
+    void canonicalPayloadHashIncludesOccurrenceRecordingZoneAndHistory() {
+        UUID accountId = UUID.randomUUID();
+        UUID operationId = UUID.randomUUID();
+        UUID recordId = UUID.randomUUID();
+        LedgerOperationRequest original = createRequest(accountId, operationId, recordId, "CREATE");
+        LedgerActivityPayload originalPayload = original.payload();
+        LedgerActivityPayload changedPayload = new LedgerActivityPayload(
+                originalPayload.id(),
+                originalPayload.accountId(),
+                originalPayload.habitId(),
+                originalPayload.localActivityDate(),
+                originalPayload.occurrenceInstant().plusSeconds(1),
+                originalPayload.recordedInstant().plusSeconds(2),
+                "Asia/Kolkata",
+                originalPayload.quantity(),
+                originalPayload.unit(),
+                originalPayload.source(),
+                originalPayload.verificationStatus(),
+                originalPayload.status(),
+                new LedgerModificationPayload[] {
+                        new LedgerModificationPayload(
+                                "CREATED",
+                                null,
+                                BigDecimal.ONE,
+                                originalPayload.recordedInstant(),
+                                accountId.toString(),
+                                null,
+                                "ACTIVE")
+                },
+                1L);
+        LedgerOperationRequest changed = new LedgerOperationRequest(
+                original.operationId(),
+                original.recordId(),
+                original.operationType(),
+                changedPayload,
+                original.createdAt(),
+                original.acknowledged(),
+                original.expectedVersion(),
+                original.conflictId());
+
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                LedgerService.payloadHash(original),
+                LedgerService.payloadHash(changed));
+    }
+
+    @Test
     void pullUsesTheAuthenticatedAccountCursorAndRequestedPageSize() {
         UUID accountId = UUID.randomUUID();
         LedgerPullResponse expected = new LedgerPullResponse(3, 5, false, java.util.List.of());
@@ -164,32 +210,6 @@ class LedgerServiceTest {
     }
 
     private static String payloadHashForTest(LedgerOperationRequest request) {
-        LedgerActivityPayload payload = request.payload();
-        String input =
-                request.operationId() + "|" +
-                        request.recordId() + "|" +
-                        request.operationType() + "|" +
-                        payload.habitId() + "|" +
-                        payload.localActivityDate() + "|" +
-                        payload.quantity() + "|" +
-                        payload.unit() + "|" +
-                        payload.source() + "|" +
-                        payload.verificationStatus() + "|" +
-                        payload.status();
-        if (request.expectedVersion() == null && request.conflictId() == null) {
-            return sha256(input);
-        }
-        return sha256(
-                input + "|" + request.expectedVersion() + "|" + request.conflictId());
-    }
-
-    private static String sha256(String value) {
-        try {
-            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-            return java.util.HexFormat.of()
-                    .formatHex(digest.digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException exception) {
-            throw new IllegalStateException(exception);
-        }
+        return LedgerService.payloadHash(request);
     }
 }

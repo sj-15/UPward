@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -8,11 +8,12 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:upward_mobile/ledger/local_activity_record.dart';
 import 'package:upward_mobile/ledger/ledger_push_repository.dart';
-import 'package:upward_mobile/ledger/local_ledger_repository.dart';
 import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 import 'package:upward_mobile/onboarding/onboarding_state.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
 import 'package:upward_mobile/today/today_screen.dart';
+
+import '../support/test_ledger_database.dart';
 
 const _booleanHabit = {
   'id': 'boolean-habit',
@@ -74,14 +75,15 @@ OnboardingRepository _repository(List<Map<String, Object?>> habits) =>
     );
 
 void main() {
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await TestLedgerDatabase.reset();
   });
 
   testWidgets('Boolean control saves once and Undo voids locally', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'test-account');
+    final ledger = testLedger('test-account');
     await tester.pumpWidget(
       MaterialApp(
         home: TodayScreen(
@@ -93,7 +95,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.byTooltip('Log Workout'));
 
     final syncedIcon = tester.widget<IconButton>(
       find.widgetWithIcon(IconButton, Icons.sync),
@@ -101,7 +103,7 @@ void main() {
     final syncedColor = (syncedIcon.icon as Icon).color;
 
     await tester.tap(find.byTooltip('Log Workout'));
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.text('Saved on this device'));
 
     expect(await ledger.load(), hasLength(1));
     expect(find.text('Saved on this device'), findsOneWidget);
@@ -121,7 +123,7 @@ void main() {
   testWidgets('cached habits allow logging after an offline restart', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'test-account');
+    final ledger = testLedger('test-account');
     await ledger.cacheHabits([FirstHabit.fromJson(_booleanHabit)]);
     final repository = OnboardingRepository(
       baseUri: Uri.parse('https://localhost'),
@@ -142,7 +144,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.byTooltip('Log Workout'));
 
     expect(find.byTooltip('Log Workout'), findsOneWidget);
     await tester.tap(find.byTooltip('Log Workout'));
@@ -155,7 +157,7 @@ void main() {
   testWidgets(
     'Saved banner times out even with accessible navigation enabled',
     (tester) async {
-      final ledger = LocalLedgerRepository(accountId: 'test-account');
+      final ledger = testLedger('test-account');
       await tester.pumpWidget(
         MaterialApp(
           home: MediaQuery(
@@ -170,7 +172,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await settleInitialDatabase(tester, find.byTooltip('Log Workout'));
       await tester.tap(find.byTooltip('Log Workout'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 5));
@@ -183,7 +185,7 @@ void main() {
   testWidgets('Count control adds one and persists the increment', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'test-account');
+    final ledger = testLedger('test-account');
     await tester.pumpWidget(
       MaterialApp(
         home: TodayScreen(
@@ -195,10 +197,10 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.byTooltip('Add 1 problems'));
 
     await tester.tap(find.byTooltip('Add 1 problems'));
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.text('Saved on this device'));
 
     final records = await ledger.load();
     expect(records, hasLength(1));
@@ -208,7 +210,7 @@ void main() {
   testWidgets('Quantity preset saves with the sheet in two interactions', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'test-account');
+    final ledger = testLedger('test-account');
     await tester.pumpWidget(
       MaterialApp(
         home: TodayScreen(
@@ -220,10 +222,10 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.widgetWithText(TextButton, 'Log'));
 
     await tester.tap(find.widgetWithText(TextButton, 'Log'));
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.text('10 pages'));
     await tester.tap(find.text('10 pages'));
     await tester.pumpAndSettle();
 
@@ -235,7 +237,7 @@ void main() {
   testWidgets('certificate failure keeps the log local and pending', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'test-account');
+    final ledger = testLedger('test-account');
     final push = LedgerPushRepository(
       baseUri: Uri.parse('https://localhost'),
       accountId: 'test-account',
@@ -254,7 +256,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.byTooltip('Log Workout'));
 
     await tester.tap(find.byTooltip('Log Workout'));
     await tester.pumpAndSettle();
@@ -280,7 +282,7 @@ void main() {
   testWidgets('server errors mark the AppBar sync icon without hiding Undo', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'test-account');
+    final ledger = testLedger('test-account');
     final push = LedgerPushRepository(
       baseUri: Uri.parse('https://localhost'),
       accountId: 'test-account',
@@ -301,7 +303,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.byTooltip('Log Workout'));
 
     await tester.tap(find.byTooltip('Log Workout'));
     await tester.pumpAndSettle();

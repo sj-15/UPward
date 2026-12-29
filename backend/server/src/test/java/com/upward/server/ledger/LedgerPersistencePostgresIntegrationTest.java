@@ -15,9 +15,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
@@ -307,6 +311,267 @@ class LedgerPersistencePostgresIntegrationTest {
         assertEquals(1, ledgerService.conflicts(accountId).size());
     }
 
+    @Test
+    void postgresAcceptsResolveOperationAndStoresItsResolutionPayload() {
+        UUID recordId = UUID.randomUUID();
+        Instant createdAt = Instant.now();
+        applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                UUID.randomUUID(),
+                LedgerOperationType.CREATE,
+                payload(recordId, accountId, habitId, createdAt),
+                null,
+                null);
+        LedgerOperationResponse conflict = applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                UUID.randomUUID(),
+                LedgerOperationType.EDIT,
+                payload(recordId, accountId, habitId, createdAt, BigDecimal.valueOf(2), "ACTIVE"),
+                0L,
+                null);
+
+        assertEquals("CONFLICT", conflict.outcome());
+        UUID resolutionOperationId = UUID.randomUUID();
+        LedgerOperationResponse resolved = applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                resolutionOperationId,
+                LedgerOperationType.RESOLVE,
+                payload(recordId, accountId, habitId, createdAt, BigDecimal.valueOf(2), "ACTIVE"),
+                1L,
+                conflict.conflictId());
+
+        assertEquals("ACKNOWLEDGED", resolved.outcome());
+        assertEquals(
+                1,
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM ledger_operations "
+                                + "WHERE operation_id = ? AND operation_type = 'RESOLVE'",
+                        Integer.class,
+                        resolutionOperationId));
+        assertEquals(
+                1,
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM ledger_conflicts "
+                                + "WHERE id = ? AND resolution_payload IS NOT NULL AND resolved_at IS NOT NULL",
+                        Integer.class,
+                        UUID.fromString(conflict.conflictId())));
+    }
+
+    @Test
+    void duplicateCreateDoesNotAppendAnotherCreatedHistoryEntry() {
+        UUID recordId = UUID.randomUUID();
+        Instant createdAt = Instant.now();
+        applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                UUID.randomUUID(),
+                LedgerOperationType.CREATE,
+                payload(recordId, accountId, habitId, createdAt),
+                null,
+                null);
+
+        LedgerOperationResponse duplicate = applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                UUID.randomUUID(),
+                LedgerOperationType.CREATE,
+                payload(recordId, accountId, habitId, createdAt, BigDecimal.valueOf(9), "ACTIVE"),
+                null,
+                null);
+
+        assertEquals("ACKNOWLEDGED", duplicate.outcome());
+        LedgerActivityPayload stored = ledgerService.changes(accountId, 0, 10)
+                .changes()
+                .getLast()
+                .record();
+        assertEquals(1, stored.modificationHistory().length);
+        assertEquals(0, BigDecimal.ONE.compareTo(stored.quantity()));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM activity_modifications WHERE record_id = ?",
+                Integer.class,
+                recordId));
+    }
+
+    @Test
+    void createRejectsQuantityOrUnitThatDoesNotMatchHabitConfiguration() {
+        UUID fractionalCountId = UUID.randomUUID();
+        UUID fractionalCountOperationId = UUID.randomUUID();
+        assertThrows(
+                InvalidLedgerOperationException.class,
+                () -> applyOperation(
+                        accountId,
+                        habitId,
+                        fractionalCountId,
+                        fractionalCountOperationId,
+                        LedgerOperationType.CREATE,
+                        payloadWithUnit(fractionalCountId, accountId, habitId, Instant.now(),
+                                new BigDecimal("1.5"), "problems"),
+                        null,
+                        null));
+
+        UUID wrongUnitId = UUID.randomUUID();
+        assertThrows(
+                InvalidLedgerOperationException.class,
+                () -> applyOperation(
+                        accountId,
+                        habitId,
+                        wrongUnitId,
+                        UUID.randomUUID(),
+                        LedgerOperationType.CREATE,
+                        payloadWithUnit(wrongUnitId, accountId, habitId, Instant.now(),
+                                BigDecimal.ONE, "hours"),
+                        null,
+                        null));
+
+        UUID booleanHabitId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO user_habits "
+                        + "(id, account_id, domain_key, name, behaviour_type, measurement_type, unit, "
+                        + "target, target_operator, schedule_kind, frequency_count) "
+                        + "VALUES (?, ?, 'health', 'Workout', 'POSITIVE', 'BOOLEAN', "
+                        + "'session', 1, 'AT_LEAST', 'DAILY', 1)",
+                booleanHabitId,
+                accountId);
+        UUID booleanRecordId = UUID.randomUUID();
+        assertThrows(
+                InvalidLedgerOperationException.class,
+                () -> applyOperation(
+                        accountId,
+                        booleanHabitId,
+                        booleanRecordId,
+                        UUID.randomUUID(),
+                        LedgerOperationType.CREATE,
+                        payloadWithUnit(booleanRecordId, accountId, booleanHabitId, Instant.now(),
+                                BigDecimal.ZERO, "session"),
+                        null,
+                        null));
+    }
+
+    @Test
+    void concurrentClientEditsConflictAndCanBeResolvedOnPostgres() throws Exception {
+        UUID recordId = UUID.randomUUID();
+        Instant createdAt = Instant.now();
+        applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                UUID.randomUUID(),
+                LedgerOperationType.CREATE,
+                payload(recordId, accountId, habitId, createdAt),
+                null,
+                null);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var clientA = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return applyOperation(
+                        accountId,
+                        habitId,
+                        recordId,
+                        UUID.randomUUID(),
+                        LedgerOperationType.EDIT,
+                        payload(recordId, accountId, habitId, createdAt,
+                                BigDecimal.valueOf(2), "ACTIVE"),
+                        1L,
+                        null);
+            });
+            var clientB = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return applyOperation(
+                        accountId,
+                        habitId,
+                        recordId,
+                        UUID.randomUUID(),
+                        LedgerOperationType.EDIT,
+                        payload(recordId, accountId, habitId, createdAt,
+                                BigDecimal.valueOf(3), "ACTIVE"),
+                        1L,
+                        null);
+            });
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            LedgerOperationResponse resultA = clientA.get(20, TimeUnit.SECONDS);
+            LedgerOperationResponse resultB = clientB.get(20, TimeUnit.SECONDS);
+
+            assertNotEquals(resultA.outcome(), resultB.outcome());
+            LedgerOperationResponse conflict = "CONFLICT".equals(resultA.outcome())
+                    ? resultA
+                    : resultB;
+            assertEquals("CONFLICT", conflict.outcome());
+            assertEquals(1, ledgerService.conflicts(accountId).size());
+            LedgerOperationResponse resolution = applyOperation(
+                    accountId,
+                    habitId,
+                    recordId,
+                    UUID.randomUUID(),
+                    LedgerOperationType.RESOLVE,
+                    payload(recordId, accountId, habitId, createdAt,
+                            BigDecimal.valueOf(4), "ACTIVE"),
+                    2L,
+                    conflict.conflictId());
+            assertEquals("ACKNOWLEDGED", resolution.outcome());
+            assertTrue(ledgerService.conflicts(accountId).isEmpty());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void acceptsBackdatedRecordWhenOccurrenceMatchesItsLocalDate() {
+        UUID recordId = UUID.randomUUID();
+        UUID operationId = UUID.randomUUID();
+        LocalDate activityDate = LocalDate.now(ZoneId.of("UTC")).minusDays(9);
+        Instant occurrence = activityDate.atTime(12, 30).atZone(ZoneId.of("UTC")).toInstant();
+        Instant recorded = Instant.now();
+        LedgerActivityPayload backdated = new LedgerActivityPayload(
+                recordId.toString(),
+                accountId.toString(),
+                habitId.toString(),
+                activityDate,
+                occurrence,
+                recorded,
+                "UTC",
+                BigDecimal.ONE,
+                "problems",
+                "MANUAL",
+                "USER_REPORTED",
+                "ACTIVE",
+                new LedgerModificationPayload[0],
+                null);
+
+        LedgerOperationResponse response = applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                operationId,
+                LedgerOperationType.CREATE,
+                backdated,
+                null,
+                null);
+
+        assertEquals("ACKNOWLEDGED", response.outcome());
+        assertEquals(
+                activityDate,
+                ledgerService.changes(accountId, 0, 10)
+                        .changes()
+                        .getFirst()
+                        .record()
+                        .localActivityDate());
+    }
+
     private LedgerOperationResponse applyOperation(
             UUID ownerId,
             UUID ownerHabitId,
@@ -324,7 +589,7 @@ class LedgerPersistencePostgresIntegrationTest {
                         recordId.toString(),
                         operationType,
                         payload,
-                        Instant.now(),
+                        payload.recordedInstant(),
                         false,
                         expectedVersion,
                         conflictId));
@@ -358,6 +623,30 @@ class LedgerPersistencePostgresIntegrationTest {
                 "MANUAL",
                 "USER_REPORTED",
                 status,
+                new LedgerModificationPayload[0],
+                null);
+    }
+
+    private static LedgerActivityPayload payloadWithUnit(
+            UUID recordId,
+            UUID ownerId,
+            UUID habitId,
+            Instant now,
+            BigDecimal quantity,
+            String unit) {
+        return new LedgerActivityPayload(
+                recordId.toString(),
+                ownerId.toString(),
+                habitId.toString(),
+                LocalDate.now(ZoneId.of("UTC")),
+                now,
+                now,
+                "UTC",
+                quantity,
+                unit,
+                "MANUAL",
+                "USER_REPORTED",
+                "ACTIVE",
                 new LedgerModificationPayload[0],
                 null);
     }

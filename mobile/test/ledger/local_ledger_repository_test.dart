@@ -7,6 +7,8 @@ import 'package:upward_mobile/ledger/local_ledger_repository.dart';
 import 'package:upward_mobile/ledger/ledger_time_zone.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
 
+import '../support/test_ledger_database.dart';
+
 const _timeZoneId = 'Asia/Kolkata';
 
 ({DateTime date, DateTime instant}) _currentOccurrence() {
@@ -23,8 +25,9 @@ const _timeZoneId = 'Asia/Kolkata';
 }
 
 void main() {
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await TestLedgerDatabase.reset();
   });
 
   test(
@@ -67,7 +70,7 @@ void main() {
         frequencyCount: 1,
       );
 
-      final ledger = LocalLedgerRepository(accountId: 'account-a');
+      final ledger = testLedger('account-a');
       final occurrence = _currentOccurrence();
       await ledger.create(
         habit: booleanHabit,
@@ -91,12 +94,15 @@ void main() {
         sourceTimeZone: _timeZoneId,
       );
 
-      final restored = await LocalLedgerRepository(accountId: 'account-a')
-          .load();
+      final restored = await testLedger('account-a').load();
       expect(restored, hasLength(3));
       expect(
         restored.map((record) => record.quantity),
         containsAll([1, 1, 10]),
+      );
+      expect(
+        (await testLedger('account-a').loadPendingOperations()),
+        hasLength(3),
       );
       expect(
         restored.map((record) => record.verificationStatus),
@@ -117,6 +123,168 @@ void main() {
     },
   );
 
+  test(
+    'migrates legacy ledger data into SQLite and clears plaintext prefs',
+    () async {
+      const recordId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      final recordJson = <String, Object?>{
+        'id': recordId,
+        'accountId': 'account-a',
+        'habitId': 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        'localActivityDate': '2026-12-20',
+        'occurrenceInstant': '2026-12-20T10:00:00Z',
+        'recordedInstant': '2026-12-20T10:01:00Z',
+        'sourceTimeZone': 'Asia/Kolkata',
+        'quantity': 1,
+        'unit': 'problems',
+        'source': 'MANUAL',
+        'verificationStatus': 'USER_REPORTED',
+        'status': 'ACTIVE',
+        'version': 1,
+        'modificationHistory': <Object?>[],
+      };
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        'upward.localLedger.account-a.records.v1',
+        jsonEncode([recordJson]),
+      );
+      await preferences.setString(
+        'upward.localLedger.account-a.outbox.v1',
+        jsonEncode([
+          {
+            'operationId': recordId,
+            'recordId': recordId,
+            'operationType': 'CREATE',
+            'payload': recordJson,
+            'createdAt': '2026-12-20T10:01:00Z',
+            'expectedVersion': null,
+            'conflictId': null,
+            'acknowledged': false,
+          },
+        ]),
+      );
+      await preferences.setString(
+        'upward.localLedger.account-a.cursor.v1',
+        '8',
+      );
+
+      final restored = testLedger('account-a');
+
+      expect((await restored.load()).single.id, recordId);
+      expect(
+        (await restored.loadPendingOperations()).single['operationType'],
+        'CREATE',
+      );
+      expect(await restored.readCursor(), 8);
+      expect(
+        preferences.containsKey('upward.localLedger.account-a.records.v1'),
+        isFalse,
+      );
+      expect(
+        preferences.containsKey('upward.localLedger.account-a.outbox.v1'),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'ledger update and outbox commit roll back together on storage failure',
+    () async {
+      const habit = FirstHabit(
+        id: 'count-habit',
+        domainKey: 'career',
+        name: 'Solve problems',
+        behaviourType: HabitBehaviourType.positive,
+        measurementType: HabitMeasurementType.count,
+        unit: 'problems',
+        target: 3,
+        targetOperator: HabitTargetOperator.atLeast,
+        scheduleKind: HabitScheduleKind.daily,
+        frequencyCount: 1,
+      );
+      final ledger = testLedger('account-a');
+      final occurrence = _currentOccurrence();
+      final created = await ledger.create(
+        habit: habit,
+        quantity: 1,
+        activityDate: occurrence.date,
+        occurredAt: occurrence.instant,
+        sourceTimeZone: _timeZoneId,
+      );
+      final database = await TestLedgerDatabase.open();
+      await database.execute('''
+        CREATE TRIGGER reject_ledger_update
+        BEFORE UPDATE ON local_ledger_state
+        BEGIN
+          SELECT RAISE(ABORT, 'storage failure');
+        END
+      ''');
+
+      await expectLater(
+        ledger.editQuantity(recordId: created.id, habit: habit, quantity: 2),
+        throwsA(isA<Exception>()),
+      );
+      await database.execute('DROP TRIGGER reject_ledger_update');
+
+      expect((await ledger.load()).single.quantity, 1);
+      expect(
+        (await ledger.loadPendingOperations()).map(
+          (item) => item['operationType'],
+        ),
+        ['CREATE'],
+      );
+    },
+  );
+
+  test(
+    'ledger update and outbox commit roll back together on storage failure',
+    () async {
+      const habit = FirstHabit(
+        id: 'count-habit',
+        domainKey: 'career',
+        name: 'Solve problems',
+        behaviourType: HabitBehaviourType.positive,
+        measurementType: HabitMeasurementType.count,
+        unit: 'problems',
+        target: 3,
+        targetOperator: HabitTargetOperator.atLeast,
+        scheduleKind: HabitScheduleKind.daily,
+        frequencyCount: 1,
+      );
+      final ledger = testLedger('account-a');
+      final occurrence = _currentOccurrence();
+      final created = await ledger.create(
+        habit: habit,
+        quantity: 1,
+        activityDate: occurrence.date,
+        occurredAt: occurrence.instant,
+        sourceTimeZone: _timeZoneId,
+      );
+      final database = await TestLedgerDatabase.open();
+      await database.execute('''
+        CREATE TRIGGER reject_ledger_update
+        BEFORE UPDATE ON local_ledger_state
+        BEGIN
+          SELECT RAISE(ABORT, 'storage failure');
+        END
+      ''');
+
+      await expectLater(
+        ledger.editQuantity(recordId: created.id, habit: habit, quantity: 2),
+        throwsA(isA<Exception>()),
+      );
+      await database.execute('DROP TRIGGER reject_ledger_update');
+
+      expect((await ledger.load()).single.quantity, 1);
+      expect(
+        (await ledger.loadPendingOperations()).map(
+          (item) => item['operationType'],
+        ),
+        ['CREATE'],
+      );
+    },
+  );
+
   test('loads only the account-scoped local ledger', () async {
     const habit = FirstHabit(
       id: 'count-habit',
@@ -132,7 +300,7 @@ void main() {
     );
     final occurrence = _currentOccurrence();
 
-    await LocalLedgerRepository(accountId: 'account-a').create(
+    await testLedger('account-a').create(
       habit: habit,
       quantity: 1,
       activityDate: occurrence.date,
@@ -140,8 +308,41 @@ void main() {
       sourceTimeZone: _timeZoneId,
     );
 
-    expect(await LocalLedgerRepository(accountId: 'account-b').load(), isEmpty);
+    expect(await testLedger('account-b').load(), isEmpty);
   });
+
+  test(
+    'serializes simultaneous dashboard reads through the local database',
+    () async {
+      final ledger = testLedger('account-a');
+      await ledger.cacheHabits(const [
+        FirstHabit(
+          id: 'count-habit',
+          domainKey: 'career',
+          name: 'Solve problems',
+          behaviourType: HabitBehaviourType.positive,
+          measurementType: HabitMeasurementType.count,
+          unit: 'problems',
+          target: 3,
+          targetOperator: HabitTargetOperator.atLeast,
+          scheduleKind: HabitScheduleKind.daily,
+          frequencyCount: 1,
+        ),
+      ]);
+      expect(await ledger.loadCachedHabits(), hasLength(1));
+
+      final result = await Future.wait<Object>([
+        ledger.loadForHabitAndDate('count-habit', DateTime.now()),
+        ledger.loadPendingRecordIds(),
+        ledger.loadConflicts(),
+      ]);
+
+      expect(result, hasLength(3));
+      expect(result[0], isEmpty);
+      expect(result[1], isEmpty);
+      expect(result[2], isEmpty);
+    },
+  );
 
   test('rejects a future local activity date', () async {
     const habit = FirstHabit(
@@ -168,7 +369,7 @@ void main() {
     );
 
     await expectLater(
-      LocalLedgerRepository(accountId: 'account-a').create(
+      testLedger('account-a').create(
         habit: habit,
         quantity: 1,
         activityDate: tomorrow,
@@ -199,7 +400,7 @@ void main() {
       frequencyCount: 1,
     );
     final occurrence = DateTime.utc(2026, 1, 1, 1);
-    final record = await LocalLedgerRepository(accountId: 'account-a').create(
+    final record = await testLedger('account-a').create(
       habit: habit,
       quantity: 1,
       activityDate: DateTime(2025, 12, 31),
@@ -234,7 +435,7 @@ void main() {
         now: now,
         timeZoneId: timeZoneId,
       );
-      final ledger = LocalLedgerRepository(accountId: 'account-a');
+      final ledger = testLedger('account-a');
       final oldRecord = await ledger.create(
         habit: habit,
         quantity: 1,
@@ -279,7 +480,7 @@ void main() {
       frequencyCount: 1,
     );
     final occurrence = _currentOccurrence();
-    final ledger = LocalLedgerRepository(accountId: 'account-a');
+    final ledger = testLedger('account-a');
 
     await ledger.create(
       habit: habit,
@@ -317,7 +518,7 @@ void main() {
         scheduleKind: HabitScheduleKind.daily,
         frequencyCount: 1,
       );
-      final ledger = LocalLedgerRepository(accountId: 'account-a');
+      final ledger = testLedger('account-a');
       final occurrence = _currentOccurrence();
       final record = await ledger.create(
         habit: habit,
@@ -332,7 +533,6 @@ void main() {
         habit: habit,
         quantity: 5,
       );
-      await ledger.queueEdit(edited);
 
       expect(edited.quantity, 5);
       expect(edited.recordedInstant, record.recordedInstant);
@@ -346,14 +546,13 @@ void main() {
       expect(history, hasLength(1));
       expect(history.single.quantity, 5);
 
-      final preferences = await SharedPreferences.getInstance();
-      final operations = jsonDecode(
-        preferences.getString('upward.localLedger.account-a.outbox.v1')!,
-      ) as List;
-      expect(operations.map((entry) => entry['operationType']), ['EDIT']);
+      var operations = await ledger.loadPendingOperations();
+      expect(operations.map((entry) => entry['operationType']), [
+        'CREATE',
+        'EDIT',
+      ]);
 
-      final voided = await ledger.voidRecord(record.id);
-      await ledger.queueVoid(voided);
+      await ledger.voidRecord(record.id);
       expect(
         (await ledger.loadHistoryForHabit(habit.id)).single.status,
         LocalActivityStatus.voided,
@@ -363,6 +562,12 @@ void main() {
         'VOIDED',
       );
       expect((await ledger.load()).single.version, 3);
+      operations = await ledger.loadPendingOperations();
+      expect(operations.map((entry) => entry['operationType']), [
+        'CREATE',
+        'EDIT',
+        'VOID',
+      ]);
     },
   );
 
@@ -379,7 +584,7 @@ void main() {
       scheduleKind: HabitScheduleKind.daily,
       frequencyCount: 1,
     );
-    final ledger = LocalLedgerRepository(accountId: 'account-a');
+    final ledger = testLedger('account-a');
     final occurrence = _currentOccurrence();
     final record = await ledger.create(
       habit: habit,
@@ -420,7 +625,7 @@ void main() {
         scheduleKind: HabitScheduleKind.daily,
         frequencyCount: 1,
       );
-      final ledger = LocalLedgerRepository(accountId: 'account-a');
+      final ledger = testLedger('account-a');
       final occurrence = _currentOccurrence();
       final created = await ledger.create(
         habit: habit,
@@ -434,7 +639,6 @@ void main() {
         habit: habit,
         quantity: 5,
       );
-      await ledger.queueEdit(local);
       final remote = {
         ...created.toJson(),
         'quantity': 7,
@@ -472,10 +676,7 @@ void main() {
         keepLocal: true,
       );
 
-      final prefs = await SharedPreferences.getInstance();
-      final operations = jsonDecode(
-        prefs.getString('upward.localLedger.account-a.outbox.v1')!,
-      ) as List;
+      final operations = await ledger.loadPendingOperations();
       expect(operations.single['operationType'], 'RESOLVE');
       expect(operations.single['expectedVersion'], 4);
       expect(operations.single['conflictId'], conflict.id);

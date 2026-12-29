@@ -59,23 +59,26 @@ class LedgerRepository {
         return operations.isEmpty() ? null : operations.getFirst();
     }
 
-    boolean habitBelongsToAccount(UUID accountId, UUID habitId) {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM user_habits WHERE account_id = ? AND id = ?",
-                Integer.class,
+    LedgerHabitMeasurement findHabitMeasurement(UUID accountId, UUID habitId) {
+        List<LedgerHabitMeasurement> measurements = jdbcTemplate.query(
+                "SELECT measurement_type, unit FROM user_habits WHERE account_id = ? AND id = ?",
+                (result, row) -> new LedgerHabitMeasurement(
+                        result.getString("measurement_type"),
+                        result.getString("unit")),
                 accountId,
                 habitId);
-        return count != null && count == 1;
+        return measurements.isEmpty() ? null : measurements.getFirst();
     }
 
     LedgerActivityRecord findRecord(UUID accountId, UUID recordId) {
         List<LedgerActivityRecord> records = jdbcTemplate.query(
-                "SELECT id, habit_id, quantity, status, version FROM activity_records "
+                "SELECT id, habit_id, quantity, unit, status, version FROM activity_records "
                         + "WHERE account_id = ? AND id = ? FOR UPDATE",
                 (result, row) -> new LedgerActivityRecord(
                         result.getObject("id", UUID.class),
                         result.getObject("habit_id", UUID.class),
                         result.getBigDecimal("quantity"),
+                        result.getString("unit"),
                         result.getString("status"),
                         result.getLong("version")),
                 accountId,
@@ -128,12 +131,12 @@ class LedgerRepository {
                 record.version());
     }
 
-    void insertRecord(
+    boolean insertRecord(
             UUID accountId,
             UUID recordId,
             UUID habitId,
             LedgerActivityPayload payload) {
-        jdbcTemplate.update(
+        return jdbcTemplate.update(
                 "INSERT INTO activity_records "
                         + "(id, account_id, habit_id, local_activity_date, occurrence_instant, "
                         + "recorded_instant, source_time_zone, quantity, unit, source, "
@@ -148,7 +151,7 @@ class LedgerRepository {
                 payload.recordedInstant().atOffset(ZoneOffset.UTC),
                 payload.sourceTimeZone(),
                 payload.quantity(),
-                payload.unit().trim());
+                payload.unit().trim()) > 0;
     }
 
     void updateRecord(UUID recordId, UUID accountId, BigDecimal quantity, String status) {
@@ -425,5 +428,14 @@ record LedgerChangeRow(long cursor, LedgerActivityPayload record) {
 record LedgerExistingOperation(UUID operationId, String payloadHash) {
 }
 
-record LedgerActivityRecord(UUID id, UUID habitId, BigDecimal quantity, String status, long version) {
+record LedgerActivityRecord(
+        UUID id,
+        UUID habitId,
+        BigDecimal quantity,
+        String unit,
+        String status,
+        long version) {
+}
+
+record LedgerHabitMeasurement(String measurementType, String unit) {
 }

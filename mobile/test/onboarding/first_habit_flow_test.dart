@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:upward_mobile/ledger/local_ledger_repository.dart';
+
+import '../support/test_ledger_database.dart';
+
 import 'package:upward_mobile/onboarding/domain_selection_screen.dart';
 import 'package:upward_mobile/onboarding/first_habit_screen.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
@@ -42,7 +44,8 @@ void main() {
     'cached onboarding and habits allow logging after offline restart',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
-      final ledger = LocalLedgerRepository(accountId: 'test-account');
+      await TestLedgerDatabase.reset();
+      final ledger = testLedger('test-account');
       await ledger.cacheOnboardingState(
         const OnboardingState(
           currentStep: OnboardingStep.complete,
@@ -66,7 +69,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await settleInitialDatabase(tester, find.byTooltip('Add 1 problems'));
 
       expect(find.text('Today\'s habits'), findsOneWidget);
       expect(find.byTooltip('Add 1 problems'), findsOneWidget);

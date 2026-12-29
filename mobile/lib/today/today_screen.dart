@@ -92,6 +92,7 @@ class _TodayScreenState extends State<TodayScreen> {
     });
     try {
       final ledger = widget.ledgerRepository;
+      await ledger?.initialize();
       final cachedHabits = ledger == null
           ? <FirstHabit>[]
           : await ledger.loadCachedHabits();
@@ -219,7 +220,6 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
         sourceTimeZone: timeZoneId,
       );
-      await ledger.queueCreate(record);
       await _refreshLocalRecords();
       if (!mounted) return;
       _showFeedback(
@@ -259,9 +259,6 @@ class _TodayScreenState extends State<TodayScreen> {
     if (ledger == null) return;
     try {
       await ledger.voidRecord(recordId);
-      final records = await ledger.load();
-      final matches = records.where((entry) => entry.id == recordId);
-      if (matches.isNotEmpty) await ledger.queueVoid(matches.first);
       await _refreshLocalRecords();
       if (!mounted) return;
       _showFeedback(

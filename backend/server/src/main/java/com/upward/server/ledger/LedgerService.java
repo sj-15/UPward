@@ -56,11 +56,17 @@ public class LedgerService {
             return response(operationId, recordId, "ALREADY_ACKNOWLEDGED");
         }
 
+        LedgerHabitMeasurement habitMeasurement = repository.findHabitMeasurement(accountId, habitId);
+        validateHabitPayload(habitMeasurement, payload);
+
         LedgerActivityRecord existingRecord = null;
         LedgerConflictPayload conflict = null;
         if (request.operationType() != LedgerOperationType.CREATE) {
             existingRecord = repository.findRecord(accountId, recordId);
             if (existingRecord == null || !existingRecord.habitId().equals(habitId)) {
+                throw new InvalidLedgerOperationException();
+            }
+            if (!existingRecord.unit().trim().equals(payload.unit().trim())) {
                 throw new InvalidLedgerOperationException();
             }
             LedgerExistingOperation operationAfterLock = repository.findOperation(accountId, operationId);
@@ -167,9 +173,6 @@ public class LedgerService {
 
     private void applyCreate(UUID accountId, UUID recordId, UUID habitId, LedgerActivityPayload payload) {
         validateCreatePayload(payload);
-        if (!repository.habitBelongsToAccount(accountId, habitId)) {
-            throw new InvalidLedgerOperationException();
-        }
         LocalDate effectiveToday;
         try {
             ZoneId sourceTimeZone = ZoneId.of(payload.sourceTimeZone());
@@ -188,7 +191,12 @@ public class LedgerService {
         if (payload.localActivityDate().isAfter(effectiveToday)) {
             throw new InvalidLedgerOperationException();
         }
-        repository.insertRecord(accountId, recordId, habitId, payload);
+        if (!repository.insertRecord(accountId, recordId, habitId, payload)) {
+            if (repository.findCurrentRecord(accountId, recordId) == null) {
+                throw new InvalidLedgerOperationException();
+            }
+            return;
+        }
         repository.insertModification(
                 recordId,
                 accountId,
@@ -284,26 +292,89 @@ public class LedgerService {
                 payload.sourceTimeZone() == null || payload.sourceTimeZone().isBlank()) {
             throw new InvalidLedgerOperationException();
         }
+        if (!"ACTIVE".equals(payload.status())) {
+            throw new InvalidLedgerOperationException();
+        }
     }
 
-    private static String payloadHash(LedgerOperationRequest request) {
-        LedgerActivityPayload payload = request.payload();
-        String baseHashInput =
-                request.operationId() + "|" +
-                        request.recordId() + "|" +
-                        request.operationType() + "|" +
-                        payload.habitId() + "|" +
-                        payload.localActivityDate() + "|" +
-                        payload.quantity() + "|" +
-                        payload.unit() + "|" +
-                        payload.source() + "|" +
-                        payload.verificationStatus() + "|" +
-                        payload.status();
-        if (request.expectedVersion() == null && request.conflictId() == null) {
-            return sha256(baseHashInput);
+    private static void validateHabitPayload(
+            LedgerHabitMeasurement habit,
+            LedgerActivityPayload payload) {
+        if (habit == null || payload.quantity() == null ||
+                payload.quantity().compareTo(BigDecimal.ZERO) < 0 ||
+                payload.unit() == null || payload.unit().isBlank() ||
+                !habit.unit().trim().equals(payload.unit().trim())) {
+            throw new InvalidLedgerOperationException();
         }
-        return sha256(
-                baseHashInput + "|" + request.expectedVersion() + "|" + request.conflictId());
+        if ("BOOLEAN".equals(habit.measurementType()) &&
+                payload.quantity().compareTo(BigDecimal.ONE) != 0) {
+            throw new InvalidLedgerOperationException();
+        }
+        if ("COUNT".equals(habit.measurementType()) &&
+                payload.quantity().stripTrailingZeros().scale() > 0) {
+            throw new InvalidLedgerOperationException();
+        }
+    }
+
+    static String payloadHash(LedgerOperationRequest request) {
+        StringBuilder canonical = new StringBuilder();
+        append(canonical, request.operationId());
+        append(canonical, request.recordId());
+        append(canonical, request.operationType() == null ? null : request.operationType().name());
+        append(canonical, request.createdAt() == null ? null : request.createdAt().toString());
+        append(canonical, request.acknowledged() == null ? null : request.acknowledged().toString());
+        append(canonical, request.expectedVersion() == null ? null : request.expectedVersion().toString());
+        append(canonical, request.conflictId());
+        LedgerActivityPayload payload = request.payload();
+        if (payload == null) {
+            append(canonical, null);
+        } else {
+            append(canonical, payload.id());
+            append(canonical, payload.accountId());
+            append(canonical, payload.habitId());
+            append(canonical, payload.localActivityDate() == null ? null : payload.localActivityDate().toString());
+            append(canonical, payload.occurrenceInstant() == null ? null : payload.occurrenceInstant().toString());
+            append(canonical, payload.recordedInstant() == null ? null : payload.recordedInstant().toString());
+            append(canonical, payload.sourceTimeZone());
+            append(canonical, canonicalDecimal(payload.quantity()));
+            append(canonical, payload.unit());
+            append(canonical, payload.source());
+            append(canonical, payload.verificationStatus());
+            append(canonical, payload.status());
+            LedgerModificationPayload[] history = payload.modificationHistory();
+            append(canonical, history == null ? null : Integer.toString(history.length));
+            if (history != null) {
+                for (LedgerModificationPayload modification : history) {
+                    if (modification == null) {
+                        append(canonical, null);
+                        continue;
+                    }
+                    append(canonical, modification.changeType());
+                    append(canonical, canonicalDecimal(modification.previousValue()));
+                    append(canonical, canonicalDecimal(modification.resultingValue()));
+                    append(canonical, modification.changeInstant() == null
+                            ? null
+                            : modification.changeInstant().toString());
+                    append(canonical, modification.actor());
+                    append(canonical, modification.previousStatus());
+                    append(canonical, modification.resultingStatus());
+                }
+            }
+            append(canonical, payload.version() == null ? null : payload.version().toString());
+        }
+        return sha256(canonical.toString());
+    }
+
+    private static String canonicalDecimal(BigDecimal value) {
+        return value == null ? null : value.stripTrailingZeros().toPlainString();
+    }
+
+    private static void append(StringBuilder target, String value) {
+        if (value == null) {
+            target.append("-1:");
+        } else {
+            target.append(value.length()).append(':').append(value);
+        }
     }
 
     private static LedgerOperationResponse response(UUID operationId, UUID recordId, String outcome) {

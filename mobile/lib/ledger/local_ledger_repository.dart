@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart';
 import 'package:upward_mobile/ledger/local_activity_record.dart';
 import 'package:upward_mobile/ledger/ledger_time_zone.dart';
+import 'package:upward_mobile/ledger/local_ledger_database.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
 import 'package:upward_mobile/onboarding/onboarding_state.dart';
 
@@ -17,18 +19,28 @@ class LocalLedgerException implements Exception {
 }
 
 class LocalLedgerRepository {
-  LocalLedgerRepository({required this.accountId});
+  LocalLedgerRepository({
+    required this.accountId,
+    LedgerDatabaseOpener? databaseOpener,
+  }) : _databaseOpener = databaseOpener ?? EncryptedLocalLedgerDatabase.open;
+
+  static const _stateTable = 'local_ledger_state';
+  static const _recordsKeyPrefix = 'upward.localLedger.';
+  static final Set<String> _cleanedLegacyAccounts = <String>{};
 
   final String accountId;
+  final LedgerDatabaseOpener _databaseOpener;
+  Future<Database>? _databaseFuture;
 
-  String get _storageKey => 'upward.localLedger.$accountId.records.v1';
-  String get _cursorKey => 'upward.localLedger.$accountId.cursor.v1';
+  String get _storageKey => '$_recordsKeyPrefix$accountId.records.v1';
+  String get _cursorKey => '$_recordsKeyPrefix$accountId.cursor.v1';
   String get _remoteSnapshotsKey =>
-      'upward.localLedger.$accountId.remoteSnapshots.v1';
-  String get _conflictsKey => 'upward.localLedger.$accountId.conflicts.v1';
-  String get _habitsKey => 'upward.localLedger.$accountId.habits.v1';
+      '$_recordsKeyPrefix$accountId.remoteSnapshots.v1';
+  String get _conflictsKey => '$_recordsKeyPrefix$accountId.conflicts.v1';
+  String get _outboxKey => '$_recordsKeyPrefix$accountId.outbox.v1';
+  String get _habitsKey => '$_recordsKeyPrefix$accountId.habits.v1';
   String get _onboardingStateKey =>
-      'upward.localLedger.$accountId.onboarding.v1';
+      '$_recordsKeyPrefix$accountId.onboarding.v1';
 
   Future<void> cacheOnboardingState(OnboardingState state) async {
     final prefs = await SharedPreferences.getInstance();
@@ -72,6 +84,10 @@ class LocalLedgerRepository {
         .toList(growable: false);
   }
 
+  Future<void> initialize() async {
+    await _read((_) {});
+  }
+
   Future<LocalActivityRecord> create({
     required FirstHabit habit,
     required double quantity,
@@ -82,8 +98,12 @@ class LocalLedgerRepository {
     if (quantity.isNaN || quantity.isInfinite || quantity < 0) {
       throw const LocalLedgerException('invalid_quantity');
     }
-    if (quantity == 0 &&
-        habit.measurementType == HabitMeasurementType.booleanValue) {
+    if (habit.measurementType == HabitMeasurementType.booleanValue &&
+        quantity != 1) {
+      throw const LocalLedgerException('invalid_quantity');
+    }
+    if (habit.measurementType == HabitMeasurementType.count &&
+        quantity.truncateToDouble() != quantity) {
       throw const LocalLedgerException('invalid_quantity');
     }
     if (habit.unit.trim().isEmpty) {
@@ -111,6 +131,7 @@ class LocalLedgerRepository {
     if (occurrenceDate != _dateOnly(selectedDate)) {
       throw const LocalLedgerException('activity_date_mismatch');
     }
+
     final now = DateTime.now().toUtc();
     final record = LocalActivityRecord(
       id: _uuidV4(),
@@ -137,73 +158,68 @@ class LocalLedgerRepository {
       ],
     );
 
-    final prefs = await SharedPreferences.getInstance();
-    final records = await load();
-    records.add(record);
-    await prefs.setString(
-      _storageKey,
-      jsonEncode(records.map((entry) => entry.toJson()).toList()),
-    );
+    await _mutate((state) {
+      state.records.add(record.toJson());
+      _queueOperation(
+        state,
+        operationId: record.id,
+        record: record,
+        operationType: 'CREATE',
+      );
+    });
     return record;
   }
 
-  Future<List<LocalActivityRecord>> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final stored = prefs.getString(_storageKey);
-    if (stored == null || stored.isEmpty) return [];
-    final decoded = jsonDecode(stored);
-    if (decoded is! List) {
-      throw const LocalLedgerException('invalid_local_data');
-    }
-    return decoded
-        .whereType<Map<String, dynamic>>()
+  Future<List<LocalActivityRecord>> load() async => _read((state) {
+    return state.records
         .map(LocalActivityRecord.fromJson)
         .toList(growable: true);
-  }
+  });
 
-  Future<int> readCursor() async {
-    final prefs = await SharedPreferences.getInstance();
-    final cursor = prefs.getString(_cursorKey);
-    if (cursor == null) return 0;
-    final parsed = int.tryParse(cursor);
-    if (parsed == null || parsed < 0) {
-      throw const LocalLedgerException('invalid_sync_cursor');
-    }
-    return parsed;
-  }
+  Future<int> readCursor() async => _read((state) => state.cursor);
 
-  Future<Set<String>> loadPendingRecordIds() async {
-    final prefs = await SharedPreferences.getInstance();
-    final stored = prefs.getString('upward.localLedger.$accountId.outbox.v1');
-    if (stored == null || stored.isEmpty) return {};
-    final decoded = jsonDecode(stored);
-    if (decoded is! List) {
-      throw const LocalLedgerException('invalid_outbox');
-    }
-    return decoded
-        .whereType<Map>()
+  Future<Set<String>> loadPendingRecordIds() async => _read((state) {
+    return state.outbox
         .where((operation) => operation['acknowledged'] != true)
         .map((operation) => operation['recordId'])
         .whereType<String>()
         .toSet();
+  });
+
+  Future<List<Map<String, Object?>>> loadPendingOperations() async =>
+      _read((state) {
+        return state.outbox
+            .where((operation) => operation['acknowledged'] != true)
+            .map((operation) => Map<String, Object?>.from(operation))
+            .toList(growable: false);
+      });
+
+  Future<void> acknowledgeOperation(
+    String operationId, {
+    String? resolvedConflictId,
+  }) async {
+    await _mutate((state) {
+      state.outbox.removeWhere(
+        (operation) => operation['operationId'] == operationId,
+      );
+      if (resolvedConflictId != null) {
+        state.conflicts.removeWhere(
+          (conflict) => conflict['id'] == resolvedConflictId,
+        );
+      }
+    });
   }
 
-  Future<List<LocalLedgerConflict>> loadConflicts() async {
-    final prefs = await SharedPreferences.getInstance();
-    final stored = prefs.getString(_conflictsKey);
-    if (stored == null || stored.isEmpty) return [];
-    final decoded = jsonDecode(stored);
-    if (decoded is! List) {
-      throw const LocalLedgerException('invalid_conflicts');
-    }
-    return decoded
-        .whereType<Map<String, dynamic>>()
+  Future<List<LocalLedgerConflict>> loadConflicts() async => _read((state) {
+    return state.conflicts
         .map(LocalLedgerConflict.fromJson)
         .toList(growable: false);
-  }
+  });
 
-  Future<bool> hasConflictForRecord(String recordId) async =>
-      (await loadConflicts()).any((conflict) => conflict.recordId == recordId);
+  Future<bool> hasConflictForRecord(String recordId) async => _read(
+    (state) =>
+        state.conflicts.any((conflict) => conflict['recordId'] == recordId),
+  );
 
   Future<void> captureConflict({
     required String conflictId,
@@ -224,76 +240,61 @@ class LocalLedgerRepository {
     }
     LocalActivityRecord.fromJson(remoteRecord);
     LocalActivityRecord.fromJson(localRecord);
-    final prefs = await SharedPreferences.getInstance();
-    final conflicts = await loadConflicts();
-    final existingById = conflicts.where((item) => item.id == conflictId);
-    final existingByRecord = conflicts.where(
-      (item) => item.recordId == recordId,
-    );
-    if (preserveResolution &&
-        existingById.isNotEmpty &&
-        existingById.first.resolving) {
-      return;
-    }
-    final existing = existingById.isNotEmpty
-        ? existingById.first
-        : existingByRecord.isNotEmpty
-        ? existingByRecord.first
-        : null;
-    final localSnapshot = existing == null ? localRecord : existing.localRecord;
-    final updatedConflict = LocalLedgerConflict(
-      id: conflictId,
-      recordId: recordId,
-      expectedVersion: expectedVersion,
-      remoteVersion: remoteVersion.toInt(),
-      localRecord: localSnapshot,
-      remoteRecord: remoteRecord,
-      resolving: false,
-    );
-    final updatedConflicts = [
-      for (final conflict in conflicts)
-        if (conflict.id != conflictId && conflict.recordId != recordId)
-          conflict,
-      updatedConflict,
-    ];
-    await prefs.setString(
-      _conflictsKey,
-      jsonEncode(updatedConflicts.map((item) => item.toJson()).toList()),
-    );
 
-    final outboxKey = 'upward.localLedger.$accountId.outbox.v1';
-    final storedOutbox = prefs.getString(outboxKey);
-    if (storedOutbox != null && storedOutbox.isNotEmpty) {
-      final operations = (jsonDecode(storedOutbox) as List)
-          .whereType<Map>()
-          .map(
-            (entry) =>
-                entry.map((key, value) => MapEntry(key.toString(), value)),
-          )
-          .where((operation) => operation['recordId'] != recordId)
-          .toList(growable: false);
-      await prefs.setString(outboxKey, jsonEncode(operations));
-    }
+    await _mutate((state) {
+      final existingById = state.conflicts.where(
+        (item) => item['id'] == conflictId,
+      );
+      final existingByRecord = state.conflicts.where(
+        (item) => item['recordId'] == recordId,
+      );
+      if (preserveResolution &&
+          existingById.isNotEmpty &&
+          existingById.first['resolving'] == true) {
+        return;
+      }
+      final existing = existingById.isNotEmpty
+          ? existingById.first
+          : existingByRecord.isNotEmpty
+          ? existingByRecord.first
+          : null;
+      final localSnapshot = existing == null
+          ? localRecord
+          : Map<String, dynamic>.from(existing['localRecord'] as Map);
+      final updatedConflict = LocalLedgerConflict(
+        id: conflictId,
+        recordId: recordId,
+        expectedVersion: expectedVersion,
+        remoteVersion: remoteVersion.toInt(),
+        localRecord: localSnapshot,
+        remoteRecord: remoteRecord,
+        resolving: false,
+      );
+      state.conflicts.removeWhere(
+        (item) => item['id'] == conflictId || item['recordId'] == recordId,
+      );
+      state.conflicts.add(updatedConflict.toJson());
+      state.outbox.removeWhere(
+        (operation) => operation['recordId'] == recordId,
+      );
+    });
   }
 
   Future<void> mergeRemoteConflicts(List<Map<String, dynamic>> remote) async {
-    final existingConflicts = await loadConflicts();
     for (final conflict in remote) {
-      final conflictId = conflict['conflictId'] as String;
-      if (existingConflicts.any(
-        (item) => item.id == conflictId && item.resolving,
-      )) {
-        continue;
-      }
+      final conflictId = conflict['conflictId'];
+      final recordId = conflict['recordId'];
       final localRecord = conflict['localRecord'];
       final remoteRecord = conflict['remoteRecord'];
-      if (localRecord is! Map<String, dynamic> ||
+      if (conflictId is! String ||
+          recordId is! String ||
+          localRecord is! Map<String, dynamic> ||
           remoteRecord is! Map<String, dynamic>) {
         throw const LocalLedgerException('invalid_remote_conflict');
       }
       await captureConflict(
         conflictId: conflictId,
-        recordId: conflict['recordId'] as String,
+        recordId: recordId,
         localRecord: localRecord,
         remoteRecord: remoteRecord,
         expectedVersion: (conflict['expectedVersion'] as num?)?.toInt(),
@@ -306,95 +307,59 @@ class LocalLedgerRepository {
     required String conflictId,
     required bool keepLocal,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final conflicts = await loadConflicts();
-    final matches = conflicts.where((item) => item.id == conflictId);
-    if (matches.isEmpty) {
-      throw const LocalLedgerException('conflict_not_found');
-    }
-    final conflict = matches.first;
-    if (conflict.resolving) return;
-    final remoteVersion = conflict.remoteVersion;
-    final chosenSnapshot = Map<String, dynamic>.from(
-      keepLocal ? conflict.localRecord : conflict.remoteRecord,
-    );
-    final remoteRecord = conflict.remoteRecord;
-    final willChangeServer =
-        chosenSnapshot['quantity'] != remoteRecord['quantity'] ||
-        chosenSnapshot['status'] != remoteRecord['status'];
-    chosenSnapshot['version'] = keepLocal && willChangeServer
-        ? remoteVersion + 1
-        : remoteVersion;
-    final chosenRecord = LocalActivityRecord.fromJson(chosenSnapshot);
+    await _mutate((state) {
+      final matches = state.conflicts.where((item) => item['id'] == conflictId);
+      if (matches.isEmpty) {
+        throw const LocalLedgerException('conflict_not_found');
+      }
+      final conflict = LocalLedgerConflict.fromJson(matches.first);
+      if (conflict.resolving) return;
 
-    final records = await load();
-    final recordIndex = records.indexWhere(
-      (record) => record.id == conflict.recordId,
-    );
-    if (recordIndex < 0) {
-      records.add(chosenRecord);
-    } else {
-      records[recordIndex] = chosenRecord;
-    }
-    await prefs.setString(
-      _storageKey,
-      jsonEncode(records.map((record) => record.toJson()).toList()),
-    );
+      final remoteVersion = conflict.remoteVersion;
+      final chosenSnapshot = Map<String, dynamic>.from(
+        keepLocal ? conflict.localRecord : conflict.remoteRecord,
+      );
+      final remoteRecord = conflict.remoteRecord;
+      final willChangeServer =
+          chosenSnapshot['quantity'] != remoteRecord['quantity'] ||
+          chosenSnapshot['status'] != remoteRecord['status'];
+      chosenSnapshot['version'] = keepLocal && willChangeServer
+          ? remoteVersion + 1
+          : remoteVersion;
+      final chosenRecord = LocalActivityRecord.fromJson(chosenSnapshot);
 
-    final outboxKey = 'upward.localLedger.$accountId.outbox.v1';
-    final storedOutbox = prefs.getString(outboxKey);
-    final operations = storedOutbox == null || storedOutbox.isEmpty
-        ? <Map<String, Object?>>[]
-        : (jsonDecode(storedOutbox) as List)
-              .whereType<Map>()
-              .map(
-                (entry) =>
-                    entry.map((key, value) => MapEntry(key.toString(), value)),
-              )
-              .where((operation) => operation['recordId'] != conflict.recordId)
-              .map((operation) => Map<String, Object?>.from(operation))
-              .toList();
-    final operationId = _uuidV4();
-    operations.add({
-      'operationId': operationId,
-      'recordId': conflict.recordId,
-      'operationType': 'RESOLVE',
-      'payload': chosenRecord.toJson(),
-      'createdAt': DateTime.now().toUtc().toIso8601String(),
-      'expectedVersion': remoteVersion,
-      'conflictId': conflict.id,
-      'acknowledged': false,
+      final recordIndex = state.records.indexWhere(
+        (record) => record['id'] == conflict.recordId,
+      );
+      if (recordIndex < 0) {
+        state.records.add(chosenRecord.toJson());
+      } else {
+        state.records[recordIndex] = chosenRecord.toJson();
+      }
+      state.outbox.removeWhere(
+        (operation) => operation['recordId'] == conflict.recordId,
+      );
+      _queueOperation(
+        state,
+        operationId: _uuidV4(),
+        record: chosenRecord,
+        operationType: 'RESOLVE',
+        expectedVersion: remoteVersion,
+        conflictId: conflict.id,
+      );
+      state.conflicts.removeWhere((item) => item['id'] == conflictId);
+      state.conflicts.add(
+        conflict
+            .copyWith(localRecord: chosenRecord.toJson(), resolving: true)
+            .toJson(),
+      );
     });
-    await prefs.setString(outboxKey, jsonEncode(operations));
-
-    final updatedConflicts = conflicts
-        .map(
-          (item) => item.id == conflictId
-              ? item.copyWith(
-                  localRecord: chosenRecord.toJson(),
-                  resolving: true,
-                )
-              : item,
-        )
-        .toList(growable: false);
-    await prefs.setString(
-      _conflictsKey,
-      jsonEncode(updatedConflicts.map((item) => item.toJson()).toList()),
-    );
   }
 
   Future<void> completeConflictResolution(String conflictId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final conflicts = await loadConflicts();
-    await prefs.setString(
-      _conflictsKey,
-      jsonEncode(
-        conflicts
-            .where((item) => item.id != conflictId)
-            .map((item) => item.toJson())
-            .toList(),
-      ),
-    );
+    await _mutate((state) {
+      state.conflicts.removeWhere((item) => item['id'] == conflictId);
+    });
   }
 
   Future<void> applyRemoteChange({
@@ -406,42 +371,32 @@ class LocalLedgerRepository {
       throw const LocalLedgerException('invalid_remote_change');
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final currentCursor = await readCursor();
-    if (cursor <= currentCursor) return;
-
-    final pendingRecordIds = await loadPendingRecordIds();
-    final records = await load();
-    if (pendingRecordIds.contains(record.id)) {
-      final storedSnapshots = prefs.getString(_remoteSnapshotsKey);
-      final snapshots = storedSnapshots == null || storedSnapshots.isEmpty
-          ? <Map<String, Object?>>[]
-          : (jsonDecode(storedSnapshots) as List)
-                .whereType<Map>()
-                .map(
-                  (entry) => entry.map(
-                    (key, value) => MapEntry(key.toString(), value),
-                  ),
-                )
-                .toList();
-      if (!snapshots.any((entry) => entry['cursor'] == cursor)) {
-        snapshots.add({'cursor': cursor, 'record': record.toJson()});
-        await prefs.setString(_remoteSnapshotsKey, jsonEncode(snapshots));
-      }
-    } else {
-      final index = records.indexWhere((entry) => entry.id == record.id);
-      if (index < 0) {
-        records.add(record);
+    await _mutate((state) {
+      if (cursor <= state.cursor) return;
+      final pendingRecordIds = state.outbox
+          .where((operation) => operation['acknowledged'] != true)
+          .map((operation) => operation['recordId'])
+          .whereType<String>()
+          .toSet();
+      if (pendingRecordIds.contains(record.id)) {
+        if (!state.remoteSnapshots.any((entry) => entry['cursor'] == cursor)) {
+          state.remoteSnapshots.add({
+            'cursor': cursor,
+            'record': record.toJson(),
+          });
+        }
       } else {
-        records[index] = record;
+        final index = state.records.indexWhere(
+          (entry) => entry['id'] == record.id,
+        );
+        if (index < 0) {
+          state.records.add(record.toJson());
+        } else {
+          state.records[index] = record.toJson();
+        }
       }
-      await prefs.setString(
-        _storageKey,
-        jsonEncode(records.map((entry) => entry.toJson()).toList()),
-      );
-    }
-
-    await prefs.setString(_cursorKey, cursor.toString());
+      state.cursor = cursor;
+    });
   }
 
   Future<List<LocalActivityRecord>> loadForHabitAndDate(
@@ -482,206 +437,266 @@ class LocalLedgerRepository {
         quantity.isInfinite ||
         quantity < 0 ||
         (habit.measurementType == HabitMeasurementType.booleanValue &&
-            quantity != 1)) {
+            quantity != 1) ||
+        (habit.measurementType == HabitMeasurementType.count &&
+            quantity.truncateToDouble() != quantity)) {
       throw const LocalLedgerException('invalid_quantity');
     }
     if (habit.unit.trim().isEmpty) {
       throw const LocalLedgerException('invalid_unit');
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final records = await load();
-    final index = records.indexWhere((record) => record.id == recordId);
-    if (index < 0 || records[index].habitId != habit.id) {
-      throw const LocalLedgerException('record_not_found');
-    }
-    final record = records[index];
-    if (await hasConflictForRecord(recordId)) {
-      throw const LocalLedgerException('record_conflicted');
-    }
-    if (record.status != LocalActivityStatus.active) {
-      throw const LocalLedgerException('record_not_active');
-    }
-    if (quantity == record.quantity) return record;
+    return _mutate((state) {
+      final index = state.records.indexWhere(
+        (record) => record['id'] == recordId,
+      );
+      if (index < 0) throw const LocalLedgerException('record_not_found');
+      final record = LocalActivityRecord.fromJson(state.records[index]);
+      if (record.habitId != habit.id) {
+        throw const LocalLedgerException('record_not_found');
+      }
+      if (state.conflicts.any((conflict) => conflict['recordId'] == recordId)) {
+        throw const LocalLedgerException('record_conflicted');
+      }
+      if (record.status != LocalActivityStatus.active) {
+        throw const LocalLedgerException('record_not_active');
+      }
+      if (quantity == record.quantity) return record;
 
-    final now = DateTime.now().toUtc();
-    final updated = LocalActivityRecord(
-      id: record.id,
-      accountId: record.accountId,
-      habitId: record.habitId,
-      localActivityDate: record.localActivityDate,
-      occurrenceInstant: record.occurrenceInstant,
-      recordedInstant: record.recordedInstant,
-      sourceTimeZone: record.sourceTimeZone,
-      quantity: quantity,
-      unit: record.unit,
-      source: record.source,
-      verificationStatus: record.verificationStatus,
-      status: record.status,
-      version: record.version + 1,
-      modificationHistory: [
-        ...record.modificationHistory,
-        LocalModificationEntry(
-          changeType: 'EDITED',
-          previousValue: record.quantity,
-          resultingValue: quantity,
-          changeInstant: now.toIso8601String(),
-          actor: accountId,
-          previousStatus: record.status.name.toUpperCase(),
-          resultingStatus: record.status.name.toUpperCase(),
-        ),
-      ],
-    );
-    records[index] = updated;
-    await prefs.setString(
-      _storageKey,
-      jsonEncode(records.map((entry) => entry.toJson()).toList()),
-    );
-    return updated;
+      final now = DateTime.now().toUtc();
+      final updated = LocalActivityRecord(
+        id: record.id,
+        accountId: record.accountId,
+        habitId: record.habitId,
+        localActivityDate: record.localActivityDate,
+        occurrenceInstant: record.occurrenceInstant,
+        recordedInstant: record.recordedInstant,
+        sourceTimeZone: record.sourceTimeZone,
+        quantity: quantity,
+        unit: record.unit,
+        source: record.source,
+        verificationStatus: record.verificationStatus,
+        status: record.status,
+        version: record.version + 1,
+        modificationHistory: [
+          ...record.modificationHistory,
+          LocalModificationEntry(
+            changeType: 'EDITED',
+            previousValue: record.quantity,
+            resultingValue: quantity,
+            changeInstant: now.toIso8601String(),
+            actor: accountId,
+            previousStatus: record.status.name.toUpperCase(),
+            resultingStatus: record.status.name.toUpperCase(),
+          ),
+        ],
+      );
+      state.records[index] = updated.toJson();
+      _queueOperation(
+        state,
+        operationId: _uuidV4(),
+        record: updated,
+        operationType: 'EDIT',
+        expectedVersion: record.version,
+      );
+      return updated;
+    });
   }
 
   Future<LocalActivityRecord> voidRecord(String recordId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final records = await load();
-    final index = records.indexWhere((record) => record.id == recordId);
-    if (index < 0) {
-      throw const LocalLedgerException('record_not_found');
-    }
-    final record = records[index];
-    if (await hasConflictForRecord(recordId)) {
-      throw const LocalLedgerException('record_conflicted');
-    }
-    if (record.status == LocalActivityStatus.voided) return record;
+    return _mutate((state) {
+      final index = state.records.indexWhere(
+        (record) => record['id'] == recordId,
+      );
+      if (index < 0) throw const LocalLedgerException('record_not_found');
+      final record = LocalActivityRecord.fromJson(state.records[index]);
+      if (state.conflicts.any((conflict) => conflict['recordId'] == recordId)) {
+        throw const LocalLedgerException('record_conflicted');
+      }
+      if (record.status == LocalActivityStatus.voided) return record;
 
-    final now = DateTime.now().toUtc();
-    final updated = LocalActivityRecord(
-      id: record.id,
-      accountId: record.accountId,
-      habitId: record.habitId,
-      localActivityDate: record.localActivityDate,
-      occurrenceInstant: record.occurrenceInstant,
-      recordedInstant: record.recordedInstant,
-      sourceTimeZone: record.sourceTimeZone,
-      quantity: record.quantity,
-      unit: record.unit,
-      source: record.source,
-      verificationStatus: record.verificationStatus,
-      status: LocalActivityStatus.voided,
-      version: record.version + 1,
-      modificationHistory: [
-        ...record.modificationHistory,
-        LocalModificationEntry(
-          changeType: 'VOIDED',
-          previousValue: record.quantity,
-          resultingValue: record.quantity,
-          changeInstant: now.toIso8601String(),
-          actor: accountId,
-          previousStatus: record.status.name.toUpperCase(),
-          resultingStatus: LocalActivityStatus.voided.name.toUpperCase(),
-        ),
-      ],
-    );
-    records[index] = updated;
-    await prefs.setString(
-      _storageKey,
-      jsonEncode(records.map((entry) => entry.toJson()).toList()),
-    );
-    return updated;
+      final now = DateTime.now().toUtc();
+      final updated = LocalActivityRecord(
+        id: record.id,
+        accountId: record.accountId,
+        habitId: record.habitId,
+        localActivityDate: record.localActivityDate,
+        occurrenceInstant: record.occurrenceInstant,
+        recordedInstant: record.recordedInstant,
+        sourceTimeZone: record.sourceTimeZone,
+        quantity: record.quantity,
+        unit: record.unit,
+        source: record.source,
+        verificationStatus: record.verificationStatus,
+        status: LocalActivityStatus.voided,
+        version: record.version + 1,
+        modificationHistory: [
+          ...record.modificationHistory,
+          LocalModificationEntry(
+            changeType: 'VOIDED',
+            previousValue: record.quantity,
+            resultingValue: record.quantity,
+            changeInstant: now.toIso8601String(),
+            actor: accountId,
+            previousStatus: record.status.name.toUpperCase(),
+            resultingStatus: LocalActivityStatus.voided.name.toUpperCase(),
+          ),
+        ],
+      );
+      state.records[index] = updated.toJson();
+      _queueOperation(
+        state,
+        operationId: _uuidV4(),
+        record: updated,
+        operationType: 'VOID',
+        expectedVersion: record.version,
+      );
+      return updated;
+    });
   }
 
-  Future<void> queueCreate(LocalActivityRecord record) async {
+  Future<T> _read<T>(T Function(_LocalLedgerState state) read) async =>
+      _runTransaction(read);
+
+  Future<T> _mutate<T>(T Function(_LocalLedgerState state) mutate) async =>
+      _runTransaction(mutate);
+
+  Future<T> _runTransaction<T>(
+    T Function(_LocalLedgerState state) action,
+  ) async {
+    final database = await (_databaseFuture ??= _openDatabase());
+    var migratedLegacyData = false;
+    final value = await database.transaction((transaction) async {
+      final loaded = await _loadOrMigrateState(transaction);
+      migratedLegacyData = loaded.migrated;
+      final updatedValue = action(loaded.state);
+      await transaction.update(
+        _stateTable,
+        {'state_json': jsonEncode(loaded.state.toJson())},
+        where: 'account_id = ?',
+        whereArgs: [accountId],
+      );
+      return updatedValue;
+    });
+    if (migratedLegacyData || !_cleanedLegacyAccounts.contains(accountId)) {
+      await _removeLegacyLedgerPreferences();
+      _cleanedLegacyAccounts.add(accountId);
+    }
+    return value;
+  }
+
+  Future<Database> _openDatabase() async {
+    final database = await _databaseOpener();
+    await database.execute(
+      'CREATE TABLE IF NOT EXISTS $_stateTable ('
+      'account_id TEXT PRIMARY KEY NOT NULL, '
+      'state_json TEXT NOT NULL)',
+    );
+    return database;
+  }
+
+  Future<({_LocalLedgerState state, bool migrated})> _loadOrMigrateState(
+    Transaction transaction,
+  ) async {
+    final rows = await transaction.query(
+      _stateTable,
+      columns: ['state_json'],
+      where: 'account_id = ?',
+      whereArgs: [accountId],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      final decoded = jsonDecode(rows.single['state_json']! as String);
+      if (decoded is! Map<String, dynamic>) {
+        throw const LocalLedgerException('invalid_local_data');
+      }
+      return (state: _LocalLedgerState.fromJson(decoded), migrated: false);
+    }
+
     final prefs = await SharedPreferences.getInstance();
-    final key = 'upward.localLedger.$accountId.outbox.v1';
-    final stored = prefs.getString(key);
-    final operations = stored == null || stored.isEmpty
-        ? <Map<String, Object?>>[]
-        : (jsonDecode(stored) as List)
-              .whereType<Map>()
-              .map(
-                (entry) =>
-                    entry.map((key, value) => MapEntry(key.toString(), value)),
-              )
-              .toList();
-    final operationId = record.id;
-    if (!operations.any(
+    final state = _LocalLedgerState(
+      records: _readLegacyList(
+        prefs.getString(_storageKey),
+        'invalid_local_data',
+      ),
+      outbox: _readLegacyList(prefs.getString(_outboxKey), 'invalid_outbox'),
+      remoteSnapshots: _readLegacyList(
+        prefs.getString(_remoteSnapshotsKey),
+        'invalid_remote_snapshots',
+      ),
+      conflicts: _readLegacyList(
+        prefs.getString(_conflictsKey),
+        'invalid_conflicts',
+      ),
+      cursor: _readLegacyCursor(prefs.getString(_cursorKey)),
+    );
+    await transaction.insert(_stateTable, {
+      'account_id': accountId,
+      'state_json': jsonEncode(state.toJson()),
+    });
+    final migrated = [
+      _storageKey,
+      _outboxKey,
+      _remoteSnapshotsKey,
+      _conflictsKey,
+      _cursorKey,
+    ].any((key) => prefs.containsKey(key));
+    return (state: state, migrated: migrated);
+  }
+
+  List<Map<String, dynamic>> _readLegacyList(String? stored, String errorCode) {
+    if (stored == null || stored.isEmpty) return [];
+    final decoded = jsonDecode(stored);
+    if (decoded is! List) throw LocalLedgerException(errorCode);
+    return decoded
+        .whereType<Map>()
+        .map(
+          (entry) => entry.map((key, value) => MapEntry(key.toString(), value)),
+        )
+        .toList(growable: true);
+  }
+
+  int _readLegacyCursor(String? stored) {
+    if (stored == null) return 0;
+    final parsed = int.tryParse(stored);
+    if (parsed == null || parsed < 0) {
+      throw const LocalLedgerException('invalid_sync_cursor');
+    }
+    return parsed;
+  }
+
+  Future<void> _removeLegacyLedgerPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_storageKey);
+    await prefs.remove(_outboxKey);
+    await prefs.remove(_remoteSnapshotsKey);
+    await prefs.remove(_conflictsKey);
+    await prefs.remove(_cursorKey);
+  }
+
+  void _queueOperation(
+    _LocalLedgerState state, {
+    required String operationId,
+    required LocalActivityRecord record,
+    required String operationType,
+    int? expectedVersion,
+    String? conflictId,
+  }) {
+    if (state.outbox.any(
       (operation) => operation['operationId'] == operationId,
     )) {
-      operations.add({
-        'operationId': operationId,
-        'recordId': record.id,
-        'operationType': 'CREATE',
-        'payload': record.toJson(),
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'expectedVersion': null,
-        'conflictId': null,
-        'acknowledged': false,
-      });
-      await prefs.setString(key, jsonEncode(operations));
+      return;
     }
-  }
-
-  Future<void> queueEdit(LocalActivityRecord record) async {
-    final prefs = await SharedPreferences.getInstance();
-    final key = 'upward.localLedger.$accountId.outbox.v1';
-    final stored = prefs.getString(key);
-    final operations = stored == null || stored.isEmpty
-        ? <Map<String, Object?>>[]
-        : (jsonDecode(stored) as List)
-              .whereType<Map>()
-              .map(
-                (entry) =>
-                    entry.map((key, value) => MapEntry(key.toString(), value)),
-              )
-              .toList();
-    final operationId = _uuidV4();
-    operations.add({
+    state.outbox.add({
       'operationId': operationId,
       'recordId': record.id,
-      'operationType': 'EDIT',
+      'operationType': operationType,
       'payload': record.toJson(),
       'createdAt': DateTime.now().toUtc().toIso8601String(),
-      'expectedVersion': record.version - 1,
-      'conflictId': null,
+      'expectedVersion': expectedVersion,
+      'conflictId': conflictId,
       'acknowledged': false,
     });
-    await prefs.setString(key, jsonEncode(operations));
-  }
-
-  Future<void> queueVoid(LocalActivityRecord record) async {
-    final prefs = await SharedPreferences.getInstance();
-    final key = 'upward.localLedger.$accountId.outbox.v1';
-    final stored = prefs.getString(key);
-    final operations = stored == null || stored.isEmpty
-        ? <Map<String, Object?>>[]
-        : (jsonDecode(stored) as List)
-              .whereType<Map>()
-              .map(
-                (entry) =>
-                    entry.map((key, value) => MapEntry(key.toString(), value)),
-              )
-              .toList();
-    final existingVoid = operations.any(
-      (operation) =>
-          operation['recordId'] == record.id &&
-          operation['operationType'] == 'VOID',
-    );
-    if (existingVoid) return;
-    final operationId = _uuidV4();
-    if (!operations.any(
-      (operation) => operation['operationId'] == operationId,
-    )) {
-      operations.add({
-        'operationId': operationId,
-        'recordId': record.id,
-        'operationType': 'VOID',
-        'payload': record.toJson(),
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'expectedVersion': record.version - 1,
-        'conflictId': null,
-        'acknowledged': false,
-      });
-      await prefs.setString(key, jsonEncode(operations));
-    }
   }
 
   static String _dateOnly(DateTime date) =>
@@ -699,6 +714,51 @@ class LocalLedgerRepository {
         .join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+}
+
+class _LocalLedgerState {
+  _LocalLedgerState({
+    required this.records,
+    required this.outbox,
+    required this.remoteSnapshots,
+    required this.conflicts,
+    required this.cursor,
+  });
+
+  final List<Map<String, dynamic>> records;
+  final List<Map<String, dynamic>> outbox;
+  final List<Map<String, dynamic>> remoteSnapshots;
+  final List<Map<String, dynamic>> conflicts;
+  int cursor;
+
+  factory _LocalLedgerState.fromJson(Map<String, dynamic> json) =>
+      _LocalLedgerState(
+        records: _maps(json['records']),
+        outbox: _maps(json['outbox']),
+        remoteSnapshots: _maps(json['remoteSnapshots']),
+        conflicts: _maps(json['conflicts']),
+        cursor: (json['cursor'] as num?)?.toInt() ?? 0,
+      );
+
+  Map<String, Object?> toJson() => {
+    'records': records,
+    'outbox': outbox,
+    'remoteSnapshots': remoteSnapshots,
+    'conflicts': conflicts,
+    'cursor': cursor,
+  };
+
+  static List<Map<String, dynamic>> _maps(dynamic value) {
+    if (value is! List) return [];
+    return value
+        .whereType<Map>()
+        .map(
+          (entry) => entry.map(
+            (key, itemValue) => MapEntry(key.toString(), itemValue),
+          ),
+        )
+        .toList(growable: true);
   }
 }
 

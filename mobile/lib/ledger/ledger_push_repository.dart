@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:upward_mobile/ledger/local_ledger_repository.dart';
 
 typedef SessionTokenReader = Future<String?> Function();
@@ -28,9 +27,10 @@ class LedgerPushRepository {
   final SessionTokenReader readSessionToken;
   final http.Client _httpClient;
 
-  String get _outboxKey => 'upward.localLedger.$accountId.outbox.v1';
-
   Future<LedgerSyncResult> synchronize(LocalLedgerRepository ledger) async {
+    if (ledger.accountId != accountId) {
+      throw const LedgerPushException('account_mismatch');
+    }
     await _pullConflicts(ledger);
     final pushed = await pushPending(ledger: ledger);
     var cursor = await ledger.readCursor();
@@ -155,24 +155,16 @@ class LedgerPushRepository {
     }
   }
 
-  Future<int> pushPending({LocalLedgerRepository? ledger}) async {
+  Future<int> pushPending({required LocalLedgerRepository ledger}) async {
+    if (ledger.accountId != accountId) {
+      throw const LedgerPushException('account_mismatch');
+    }
     final token = await readSessionToken();
     if (token == null || token.isEmpty) {
       throw const LedgerPushException('not_signed_in');
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final stored = prefs.getString(_outboxKey);
-    if (stored == null || stored.isEmpty) return 0;
-    final decoded = jsonDecode(stored);
-    if (decoded is! List) {
-      throw const LedgerPushException('invalid_outbox');
-    }
-
-    final operations = decoded
-        .whereType<Map<String, dynamic>>()
-        .where((operation) => operation['acknowledged'] != true)
-        .toList(growable: true);
+    final operations = await ledger.loadPendingOperations();
     var acknowledgedCount = 0;
     final conflictedRecordIds = <String>{};
     for (final operation in operations) {
@@ -202,16 +194,14 @@ class LedgerPushRepository {
         throw const LedgerPushException('network_unavailable');
       }
       if (response.statusCode == 200 || response.statusCode == 202) {
-        operation['acknowledged'] = true;
         acknowledgedCount++;
-        if (operation['operationType'] == 'RESOLVE' &&
-            operation['conflictId'] is String &&
-            ledger != null) {
-          await ledger.completeConflictResolution(
-            operation['conflictId'] as String,
-          );
-        }
-      } else if (response.statusCode == 409 && ledger != null) {
+        await ledger.acknowledgeOperation(
+          operationId,
+          resolvedConflictId: operation['operationType'] == 'RESOLVE'
+              ? operation['conflictId'] as String?
+              : null,
+        );
+      } else if (response.statusCode == 409) {
         final dynamic decodedConflict;
         try {
           decodedConflict = jsonDecode(response.body);
@@ -248,15 +238,6 @@ class LedgerPushRepository {
       }
     }
 
-    final remaining = decoded
-        .whereType<Map<String, dynamic>>()
-        .where(
-          (operation) =>
-              operation['acknowledged'] != true &&
-              !conflictedRecordIds.contains(operation['recordId']),
-        )
-        .toList(growable: false);
-    await prefs.setString(_outboxKey, jsonEncode(remaining));
     return acknowledgedCount;
   }
 

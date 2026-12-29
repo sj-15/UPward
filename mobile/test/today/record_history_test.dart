@@ -1,12 +1,12 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:upward_mobile/ledger/local_activity_record.dart';
-import 'package:upward_mobile/ledger/local_ledger_repository.dart';
 import 'package:upward_mobile/ledger/ledger_time_zone.dart';
 import 'package:upward_mobile/onboarding/first_habit_models.dart';
+
+import '../support/test_ledger_database.dart';
+
 import 'package:upward_mobile/today/habit_detail_screen.dart';
 
 const _habit = FirstHabit(
@@ -23,32 +23,70 @@ const _habit = FirstHabit(
 );
 
 void main() {
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await TestLedgerDatabase.reset();
   });
 
   testWidgets('record history displays provenance and supports edit and void', (
     tester,
   ) async {
-    final ledger = LocalLedgerRepository(accountId: 'account-a');
+    final ledger = testLedger('account-a');
     final now = DateTime.now();
     const timeZoneId = 'Asia/Kolkata';
     final activityDate = LedgerTimeZone.today(
       timeZoneId,
       instant: now,
     ).subtract(const Duration(days: 8));
-    final record = await ledger.create(
-      habit: _habit,
-      quantity: 2,
-      activityDate: activityDate,
-      occurredAt: LedgerTimeZone.occurrenceForDate(
+    final record = LocalActivityRecord(
+      id: 'record-1',
+      accountId: 'account-a',
+      habitId: _habit.id,
+      localActivityDate: activityDate.toIso8601String().split('T').first,
+      occurrenceInstant: LedgerTimeZone.occurrenceForDate(
         date: activityDate,
         now: now,
         timeZoneId: timeZoneId,
-      ),
+      ).toUtc().toIso8601String(),
+      recordedInstant: now.toUtc().toIso8601String(),
       sourceTimeZone: timeZoneId,
+      quantity: 2,
+      unit: _habit.unit,
+      source: LocalActivitySource.manual,
+      verificationStatus: LocalVerificationStatus.userReported,
+      status: LocalActivityStatus.active,
+      version: 1,
+      modificationHistory: [
+        LocalModificationEntry(
+          changeType: 'CREATED',
+          previousValue: null,
+          resultingValue: 2,
+          changeInstant: now.toUtc().toIso8601String(),
+          actor: 'account-a',
+          resultingStatus: 'ACTIVE',
+        ),
+      ],
     );
-    await ledger.queueCreate(record);
+    await tester.runAsync(
+      () => TestLedgerDatabase.seedState('account-a', {
+        'records': [record.toJson()],
+        'outbox': [
+          {
+            'operationId': 'create-operation',
+            'recordId': record.id,
+            'operationType': 'CREATE',
+            'payload': record.toJson(),
+            'createdAt': now.toUtc().toIso8601String(),
+            'expectedVersion': null,
+            'conflictId': null,
+            'acknowledged': false,
+          },
+        ],
+        'remoteSnapshots': <Map<String, Object?>>[],
+        'conflicts': <Map<String, Object?>>[],
+        'cursor': 0,
+      }),
+    );
 
     await tester.pumpWidget(
       MaterialApp(
@@ -59,11 +97,11 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.text('1 records'));
     await tester.tap(find.text('Record history'));
-    await tester.pumpAndSettle();
 
     final recordKey = ValueKey('record-${record.id}');
+    await settleInitialDatabase(tester, find.byKey(recordKey));
     await tester.tap(find.byKey(recordKey));
     await tester.pumpAndSettle();
     expect(find.text('Manual · User-reported'), findsOneWidget);
@@ -78,7 +116,7 @@ void main() {
       '5',
     );
     await tester.tap(find.byKey(const ValueKey('save-record-edit')));
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.textContaining('Edited'));
 
     expect((await ledger.load()).single.quantity, 5);
     expect(
@@ -88,7 +126,7 @@ void main() {
     expect(find.text('Edited · 2 problems → 5 problems'), findsOneWidget);
 
     await tester.tap(find.byKey(ValueKey('void-record-${record.id}')));
-    await tester.pumpAndSettle();
+    await settleInitialDatabase(tester, find.textContaining('Voided'));
 
     final stored = (await ledger.load()).single;
     expect(stored.status, LocalActivityStatus.voided);
@@ -98,10 +136,7 @@ void main() {
     expect(find.text('Voided · Non-qualifying'), findsOneWidget);
     expect(find.text('Voided · Active → Voided'), findsOneWidget);
 
-    final preferences = await SharedPreferences.getInstance();
-    final operations = jsonDecode(
-      preferences.getString('upward.localLedger.account-a.outbox.v1')!,
-    ) as List;
+    final operations = await ledger.loadPendingOperations();
     expect(operations.map((entry) => entry['operationType']), [
       'CREATE',
       'EDIT',

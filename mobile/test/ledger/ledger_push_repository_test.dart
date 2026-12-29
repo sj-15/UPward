@@ -6,10 +6,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:upward_mobile/ledger/ledger_push_repository.dart';
-import 'package:upward_mobile/ledger/local_ledger_repository.dart';
+
+import '../support/test_ledger_database.dart';
 
 void main() {
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({
       'upward.localLedger.account-a.outbox.v1': jsonEncode([
         {
@@ -22,9 +23,11 @@ void main() {
         },
       ]),
     });
+    await TestLedgerDatabase.reset();
   });
 
   test('acknowledged operation is removed from the outbox', () async {
+    final ledger = testLedger('account-a');
     final push = LedgerPushRepository(
       baseUri: Uri.parse('https://localhost'),
       accountId: 'account-a',
@@ -35,12 +38,8 @@ void main() {
       ),
     );
 
-    expect(await push.pushPending(), 1);
-    final prefs = await SharedPreferences.getInstance();
-    expect(
-      jsonDecode(prefs.getString('upward.localLedger.account-a.outbox.v1')!),
-      isEmpty,
-    );
+    expect(await push.pushPending(ledger: ledger), 1);
+    expect(await ledger.loadPendingOperations(), isEmpty);
   });
 
   test('server failure is reported and leaves the operation pending', () async {
@@ -51,8 +50,9 @@ void main() {
       httpClient: MockClient((_) async => http.Response('unavailable', 503)),
     );
 
+    final ledger = testLedger('account-a');
     await expectLater(
-      push.pushPending(),
+      push.pushPending(ledger: ledger),
       throwsA(
         isA<LedgerPushException>().having(
           (error) => error.code,
@@ -61,12 +61,7 @@ void main() {
         ),
       ),
     );
-    final prefs = await SharedPreferences.getInstance();
-    final remaining = jsonDecode(
-      prefs.getString('upward.localLedger.account-a.outbox.v1')!,
-    );
-    expect(remaining, isA<List>());
-    expect((remaining as List).single['acknowledged'], isFalse);
+    expect(await ledger.loadPendingOperations(), hasLength(1));
   });
 
   test(
@@ -81,8 +76,9 @@ void main() {
         ),
       );
 
+      final ledger = testLedger('account-a');
       await expectLater(
-        push.pushPending(),
+        push.pushPending(ledger: ledger),
         throwsA(
           isA<LedgerPushException>().having(
             (error) => error.code,
@@ -91,18 +87,13 @@ void main() {
           ),
         ),
       );
-      final prefs = await SharedPreferences.getInstance();
-      final remaining = jsonDecode(
-        prefs.getString('upward.localLedger.account-a.outbox.v1')!,
-      ) as List;
-      expect(remaining, hasLength(1));
-      expect(remaining.single['acknowledged'], isFalse);
+      expect(await ledger.loadPendingOperations(), hasLength(1));
     },
   );
 
   test('pull stores server changes before advancing the cursor', () async {
     SharedPreferences.setMockInitialValues({});
-    final ledger = LocalLedgerRepository(accountId: 'account-a');
+    final ledger = testLedger('account-a');
     final sync = LedgerPushRepository(
       baseUri: Uri.parse('https://localhost'),
       accountId: 'account-a',
@@ -139,7 +130,7 @@ void main() {
     'interrupted pull resumes from the last applied cursor without duplicates',
     () async {
       SharedPreferences.setMockInitialValues({});
-      final ledger = LocalLedgerRepository(accountId: 'account-a');
+      final ledger = testLedger('account-a');
       var failedSecondPage = false;
       final interruptedSync = LedgerPushRepository(
         baseUri: Uri.parse('https://localhost'),
@@ -237,7 +228,7 @@ void main() {
           },
         ]),
       );
-      final ledger = LocalLedgerRepository(accountId: 'account-a');
+      final ledger = testLedger('account-a');
       final sync = LedgerPushRepository(
         baseUri: Uri.parse('https://localhost'),
         accountId: 'account-a',
@@ -280,10 +271,7 @@ void main() {
       expect(conflict.localRecord['quantity'], 5);
       expect(conflict.remoteRecord['quantity'], 3);
       expect(await ledger.loadPendingRecordIds(), isEmpty);
-      expect(
-        jsonDecode(prefs.getString('upward.localLedger.account-a.outbox.v1')!),
-        isEmpty,
-      );
+      expect(await ledger.loadPendingOperations(), isEmpty);
     },
   );
 
@@ -293,7 +281,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final remoteLocal = {..._remoteRecord(), 'quantity': 5, 'version': 2};
       final remoteServer = {..._remoteRecord(), 'quantity': 3, 'version': 2};
-      final ledger = LocalLedgerRepository(accountId: 'account-a');
+      final ledger = testLedger('account-a');
       final sync = LedgerPushRepository(
         baseUri: Uri.parse('https://localhost'),
         accountId: 'account-a',
