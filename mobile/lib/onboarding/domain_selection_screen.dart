@@ -1,20 +1,32 @@
+import 'dart:async';
 import 'dart:math';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 import 'package:upward_mobile/onboarding/onboarding_state.dart';
 import 'package:upward_mobile/onboarding/first_habit_screen.dart';
 import 'package:upward_mobile/onboarding/profile_basics_screen.dart';
+import 'package:upward_mobile/ledger/local_ledger_repository.dart';
+import 'package:upward_mobile/ledger/ledger_push_repository.dart';
 import 'package:upward_mobile/today/today_screen.dart';
 
 class DomainSelectionScreen extends StatefulWidget {
   const DomainSelectionScreen({
     required this.repository,
+    required this.accountId,
+    this.ledgerRepository,
+    this.pushRepository,
+    this.connectivity,
     required this.onSignOut,
     super.key,
   });
 
   final OnboardingRepository repository;
+  final String accountId;
+  final LocalLedgerRepository? ledgerRepository;
+  final LedgerPushRepository? pushRepository;
+  final Connectivity? connectivity;
   final Future<void> Function() onSignOut;
 
   @override
@@ -70,29 +82,45 @@ class _DomainSelectionScreenState extends State<DomainSelectionScreen> {
       _error = null;
     });
     try {
+      final cachedState = await widget.ledgerRepository
+          ?.loadCachedOnboardingState();
+      if (cachedState != null) {
+        if (!mounted) return;
+        setState(() {
+          _state = cachedState;
+          _selectedDomains = List.of(cachedState.selectedDomains);
+          _loading = false;
+        });
+        unawaited(_refreshStateFromServer());
+        return;
+      }
+      await _refreshStateFromServer();
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not load your onboarding choices. Check your connection and try again.';
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _refreshStateFromServer() async {
+    try {
       final state = await widget.repository.load();
+      await widget.ledgerRepository?.cacheOnboardingState(state);
       if (!mounted) return;
       setState(() {
         _state = state;
         _selectedDomains = List.of(state.selectedDomains);
         _loading = false;
-      });
-    } on OnboardingException {
-      if (!mounted) return;
-      setState(() {
-        _error = 'Could not load your onboarding choices. Check your connection and try again.';
-        _loading = false;
-      });
-    } on FormatException {
-      if (!mounted) return;
-      setState(() {
-        _error = 'The server returned invalid onboarding data.';
-        _loading = false;
+        _error = null;
       });
     } on Exception {
       if (!mounted) return;
       setState(() {
-        _error = 'Could not load your onboarding choices. Check your connection and try again.';
+        if (_state == null) {
+          _error = 'Could not load your onboarding choices. Check your connection and try again.';
+        }
         _loading = false;
       });
     }
@@ -192,6 +220,7 @@ class _DomainSelectionScreenState extends State<DomainSelectionScreen> {
         _saving = false;
         _notice = 'Your domains are saved.';
       });
+      _cacheState(saved);
     } on OnboardingException {
       if (!mounted) return;
       setState(() {
@@ -220,6 +249,13 @@ class _DomainSelectionScreenState extends State<DomainSelectionScreen> {
     if (mounted) setState(() => _signingOut = false);
   }
 
+  void _cacheState(OnboardingState state) {
+    if (!mounted) return;
+    setState(() => _state = state);
+    final ledger = widget.ledgerRepository;
+    if (ledger != null) unawaited(ledger.cacheOnboardingState(state));
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _state;
@@ -228,7 +264,7 @@ class _DomainSelectionScreenState extends State<DomainSelectionScreen> {
         initialState: state!,
         repository: widget.repository,
         onSignOut: _signOut,
-        onSaved: (saved) => setState(() => _state = saved),
+        onSaved: _cacheState,
       );
     }
     if (!_loading && state?.currentStep == OnboardingStep.firstHabit) {
@@ -236,13 +272,17 @@ class _DomainSelectionScreenState extends State<DomainSelectionScreen> {
         initialState: state!,
         repository: widget.repository,
         onSignOut: _signOut,
-        onComplete: (saved) => setState(() => _state = saved),
+        onComplete: _cacheState,
       );
     }
     if (!_loading && state?.currentStep == OnboardingStep.complete) {
       return TodayScreen(
         initialState: state!,
         repository: widget.repository,
+        accountId: widget.accountId,
+        ledgerRepository: widget.ledgerRepository,
+        pushRepository: widget.pushRepository,
+        connectivity: widget.connectivity,
         onSignOut: _signOut,
       );
     }

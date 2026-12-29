@@ -163,6 +163,22 @@ class FirstHabit {
   final String? sourceTemplateKey;
   final int? sourceTemplateVersion;
 
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'domainKey': domainKey,
+    'name': name,
+    'description': description,
+    'behaviourType': _enumValue(behaviourType.name),
+    'measurementType': _enumValue(measurementType.name),
+    'unit': unit,
+    'target': target,
+    'targetOperator': _enumValue(targetOperator.name),
+    'scheduleKind': _enumValue(scheduleKind.name),
+    'frequencyCount': frequencyCount,
+    'sourceTemplateKey': sourceTemplateKey,
+    'sourceTemplateVersion': sourceTemplateVersion,
+  };
+
   factory FirstHabit.fromJson(Map<String, dynamic> json) => FirstHabit(
     id: _requiredString(json, 'id'),
     domainKey: _requiredString(json, 'domainKey'),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,8 @@ import 'package:http/io_client.dart';
 import 'package:upward_mobile/auth/auth_service.dart';
 import 'package:upward_mobile/onboarding/domain_selection_screen.dart';
 import 'package:upward_mobile/onboarding/onboarding_repository.dart';
+import 'package:upward_mobile/ledger/ledger_push_repository.dart';
+import 'package:upward_mobile/ledger/local_ledger_repository.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +37,7 @@ void main() {
   runApp(
     UpwardApp(
       authService: authService,
+      apiHttpClient: apiHttpClient,
       onboardingRepository: OnboardingRepository(
         baseUri: baseUri,
         readSessionToken: authService.readSessionToken,
@@ -61,11 +65,13 @@ http.Client _createApiHttpClient(String localDevCaBase64) {
 class UpwardApp extends StatelessWidget {
   const UpwardApp({
     required this.authService,
+    this.apiHttpClient,
     this.onboardingRepository,
     super.key,
   });
 
   final AuthService authService;
+  final http.Client? apiHttpClient;
   final OnboardingRepository? onboardingRepository;
 
   @override
@@ -84,6 +90,7 @@ class UpwardApp extends StatelessWidget {
       themeMode: ThemeMode.system,
       home: SignInScreen(
         authService: authService,
+        apiHttpClient: apiHttpClient,
         onboardingRepository: onboardingRepository,
       ),
     );
@@ -93,11 +100,13 @@ class UpwardApp extends StatelessWidget {
 class SignInScreen extends StatefulWidget {
   const SignInScreen({
     required this.authService,
+    this.apiHttpClient,
     this.onboardingRepository,
     super.key,
   });
 
   final AuthService authService;
+  final http.Client? apiHttpClient;
   final OnboardingRepository? onboardingRepository;
 
   @override
@@ -340,6 +349,15 @@ class _SignInScreenState extends State<SignInScreen> {
     if (!_loading && _user != null && onboardingRepository != null) {
       return DomainSelectionScreen(
         repository: onboardingRepository,
+        accountId: _user!.id,
+        ledgerRepository: LocalLedgerRepository(accountId: _user!.id),
+        pushRepository: LedgerPushRepository(
+          baseUri: onboardingRepository.baseUri,
+          accountId: _user!.id,
+          readSessionToken: widget.authService.readSessionToken,
+          httpClient: widget.apiHttpClient,
+        ),
+        connectivity: Connectivity(),
         onSignOut: _signOut,
       );
     }

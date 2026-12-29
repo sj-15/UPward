@@ -5,8 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/test_ledger_database.dart';
+
 import 'package:upward_mobile/onboarding/domain_selection_screen.dart';
 import 'package:upward_mobile/onboarding/first_habit_screen.dart';
+import 'package:upward_mobile/onboarding/first_habit_models.dart';
 import 'package:upward_mobile/onboarding/onboarding_repository.dart';
 import 'package:upward_mobile/onboarding/onboarding_state.dart';
 import 'package:upward_mobile/today/today_screen.dart';
@@ -35,6 +40,48 @@ OnboardingRepository _repository(
 );
 
 void main() {
+  testWidgets(
+    'cached onboarding and habits allow logging after offline restart',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await TestLedgerDatabase.reset();
+      final ledger = testLedger('test-account');
+      await ledger.cacheOnboardingState(
+        const OnboardingState(
+          currentStep: OnboardingStep.complete,
+          selectedDomains: [OnboardingDomainSelection(domainKey: 'career')],
+          timeZoneId: 'Asia/Kolkata',
+        ),
+      );
+      await ledger.cacheHabits([FirstHabit.fromJson(_habit)]);
+      final repository = _repository((_) async {
+        throw http.ClientException('offline');
+      });
+      addTearDown(repository.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DomainSelectionScreen(
+            repository: repository,
+            accountId: 'test-account',
+            ledgerRepository: ledger,
+            onSignOut: () async {},
+          ),
+        ),
+      );
+      await settleInitialDatabase(tester, find.byTooltip('Add 1 problems'));
+
+      expect(find.text('Today\'s habits'), findsOneWidget);
+      expect(find.byTooltip('Add 1 problems'), findsOneWidget);
+      await tester.tap(find.byTooltip('Add 1 problems'));
+      await tester.pumpAndSettle();
+
+      final records = await ledger.load();
+      expect(records, hasLength(1));
+      expect(records.single.habitId, _habit['id']);
+    },
+  );
+
   testWidgets('template description is copied, editable, and saved', (
     tester,
   ) async {
@@ -201,6 +248,7 @@ void main() {
       MaterialApp(
         home: DomainSelectionScreen(
           repository: repository,
+          accountId: 'test-account',
           onSignOut: () async {},
         ),
       ),
@@ -263,6 +311,7 @@ void main() {
       MaterialApp(
         home: DomainSelectionScreen(
           repository: repository,
+          accountId: 'test-account',
           onSignOut: () async {},
         ),
       ),
@@ -297,6 +346,7 @@ void main() {
       MaterialApp(
         home: DomainSelectionScreen(
           repository: repository,
+          accountId: 'test-account',
           onSignOut: () async {},
         ),
       ),
@@ -333,6 +383,7 @@ void main() {
       MaterialApp(
         home: DomainSelectionScreen(
           repository: repository,
+          accountId: 'test-account',
           onSignOut: () async {},
         ),
       ),
@@ -464,6 +515,7 @@ void main() {
         home: TodayScreen(
           initialState: completedState!,
           repository: repository,
+          accountId: 'test-account',
           onSignOut: () async {},
         ),
       ),
