@@ -8,7 +8,6 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -251,7 +250,12 @@ public class LedgerService {
 
     private static boolean sameDatabaseInstant(Instant left, Instant right) {
         return left != null && right != null
-                && Duration.between(left, right).abs().compareTo(Duration.ofNanos(1_000)) < 0;
+                && roundToDatabasePrecision(left).equals(roundToDatabasePrecision(right));
+    }
+
+    private static Instant roundToDatabasePrecision(Instant value) {
+        long micros = (value.getNano() + 500L) / 1_000L;
+        return Instant.ofEpochSecond(value.getEpochSecond(), micros * 1_000L);
     }
 
     private void applyEdit(
