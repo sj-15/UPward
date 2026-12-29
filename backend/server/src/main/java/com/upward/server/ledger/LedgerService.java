@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -192,8 +193,12 @@ public class LedgerService {
             throw new InvalidLedgerOperationException();
         }
         if (!repository.insertRecord(accountId, recordId, habitId, payload)) {
-            if (repository.findCurrentRecord(accountId, recordId) == null) {
+            LedgerActivityPayload stored = repository.findCurrentRecord(accountId, recordId);
+            if (stored == null) {
                 throw new InvalidLedgerOperationException();
+            }
+            if (!matchesCreatePayload(stored, accountId, recordId, habitId, payload)) {
+                throw new ConflictingLedgerOperationException();
             }
             return;
         }
@@ -207,6 +212,46 @@ public class LedgerService {
                 "ACTIVE",
                 payload.recordedInstant(),
                 accountId);
+    }
+
+    private static boolean matchesCreatePayload(
+            LedgerActivityPayload stored,
+            UUID accountId,
+            UUID recordId,
+            UUID habitId,
+            LedgerActivityPayload incoming) {
+        LedgerModificationPayload[] history = stored.modificationHistory();
+        if (history == null) {
+            return false;
+        }
+        LedgerModificationPayload creation = null;
+        for (LedgerModificationPayload modification : history) {
+            if (modification != null && "CREATED".equals(modification.changeType())) {
+                creation = modification;
+                break;
+            }
+        }
+        return creation != null
+                && UUID.fromString(stored.id()).equals(recordId)
+                && UUID.fromString(stored.accountId()).equals(accountId)
+                && UUID.fromString(stored.habitId()).equals(habitId)
+                && stored.localActivityDate().equals(incoming.localActivityDate())
+                && sameDatabaseInstant(stored.occurrenceInstant(), incoming.occurrenceInstant())
+                && sameDatabaseInstant(stored.recordedInstant(), incoming.recordedInstant())
+                && stored.sourceTimeZone().equals(incoming.sourceTimeZone())
+                && stored.unit().trim().equals(incoming.unit().trim())
+                && stored.source().equals(incoming.source())
+                && stored.verificationStatus().equals(incoming.verificationStatus())
+                && creation.previousValue() == null
+                && creation.resultingValue() != null
+                && creation.resultingValue().compareTo(incoming.quantity()) == 0
+                && "ACTIVE".equals(creation.resultingStatus())
+                && sameDatabaseInstant(creation.changeInstant(), incoming.recordedInstant());
+    }
+
+    private static boolean sameDatabaseInstant(Instant left, Instant right) {
+        return left != null && right != null
+                && Duration.between(left, right).abs().compareTo(Duration.ofNanos(1_000)) < 0;
     }
 
     private void applyEdit(

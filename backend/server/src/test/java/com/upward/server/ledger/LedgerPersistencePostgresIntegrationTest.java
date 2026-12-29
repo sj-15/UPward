@@ -364,16 +364,17 @@ class LedgerPersistencePostgresIntegrationTest {
     }
 
     @Test
-    void duplicateCreateDoesNotAppendAnotherCreatedHistoryEntry() {
+    void exactDuplicateCreateDoesNotAppendAnotherCreatedHistoryEntry() {
         UUID recordId = UUID.randomUUID();
         Instant createdAt = Instant.now();
+        LedgerActivityPayload originalPayload = payload(recordId, accountId, habitId, createdAt);
         applyOperation(
                 accountId,
                 habitId,
                 recordId,
                 UUID.randomUUID(),
                 LedgerOperationType.CREATE,
-                payload(recordId, accountId, habitId, createdAt),
+                originalPayload,
                 null,
                 null);
 
@@ -383,7 +384,7 @@ class LedgerPersistencePostgresIntegrationTest {
                 recordId,
                 UUID.randomUUID(),
                 LedgerOperationType.CREATE,
-                payload(recordId, accountId, habitId, createdAt, BigDecimal.valueOf(9), "ACTIVE"),
+                originalPayload,
                 null,
                 null);
 
@@ -398,6 +399,51 @@ class LedgerPersistencePostgresIntegrationTest {
                 "SELECT count(*) FROM activity_modifications WHERE record_id = ?",
                 Integer.class,
                 recordId));
+    }
+
+    @Test
+    void duplicateCreateWithChangedPayloadIsRejectedWithoutAcknowledgement() {
+        UUID recordId = UUID.randomUUID();
+        UUID originalOperationId = UUID.randomUUID();
+        Instant createdAt = Instant.now();
+        applyOperation(
+                accountId,
+                habitId,
+                recordId,
+                originalOperationId,
+                LedgerOperationType.CREATE,
+                payload(recordId, accountId, habitId, createdAt),
+                null,
+                null);
+
+        UUID changedOperationId = UUID.randomUUID();
+        assertThrows(
+                ConflictingLedgerOperationException.class,
+                () -> applyOperation(
+                        accountId,
+                        habitId,
+                        recordId,
+                        changedOperationId,
+                        LedgerOperationType.CREATE,
+                        payload(recordId, accountId, habitId, createdAt,
+                                BigDecimal.valueOf(9), "ACTIVE"),
+                        null,
+                        null));
+
+        assertEquals(
+                0,
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM ledger_operations "
+                                + "WHERE account_id = ? AND operation_id = ?",
+                        Integer.class,
+                        accountId,
+                        changedOperationId));
+        LedgerActivityPayload stored = ledgerService.changes(accountId, 0, 10)
+                .changes()
+                .getFirst()
+                .record();
+        assertEquals(0, BigDecimal.ONE.compareTo(stored.quantity()));
+        assertEquals(1, stored.modificationHistory().length);
     }
 
     @Test
