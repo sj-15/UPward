@@ -25,10 +25,6 @@ class PeriodEvaluationVectorsTest {
                 decimalOrNull(block, "lowerBound"),
                 decimalOrNull(block, "upperBound"),
             )
-            val schedule = PeriodEvaluationEngine.Schedule(
-                PeriodEvaluationEngine.ScheduleKind.valueOf(field(block, "scheduleKind")),
-                field(block, "frequencyCount").toInt(),
-            )
             val input = PeriodEvaluationEngine.Input(
                 field(block, "periodKey"),
                 field(block, "ruleVersion"),
@@ -39,7 +35,6 @@ class PeriodEvaluationVectorsTest {
                 target,
                 BigDecimal(field(block, "qualifyingTotal")),
                 PeriodEvaluationEngine.DataAvailability.valueOf(field(block, "dataAvailability")),
-                schedule,
             )
             val actual = PeriodEvaluationEngine.evaluate(input)
 

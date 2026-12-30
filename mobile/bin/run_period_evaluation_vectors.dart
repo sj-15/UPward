@@ -3,12 +3,11 @@ import 'dart:io';
 import 'package:upward_mobile/shared_engine/period_evaluation_engine.dart';
 
 Future<void> main(List<String> args) async {
-  if (args.length != 13) {
+  if (args.length != 11) {
     throw ArgumentError(
       'Usage: dart run bin/run_period_evaluation_vectors.dart <periodKey> '
       '<ruleVersion> <startMs> <endMs> <evaluationMs> <excused> <targetKind> '
-      '<lowerBound|-> <upperBound|-> <qualifyingTotal> <dataAvailability> '
-      '<scheduleKind> <frequencyCount>',
+      '<lowerBound|-> <upperBound|-> <qualifyingTotal> <dataAvailability>',
     );
   }
 
@@ -24,15 +23,6 @@ Future<void> main(List<String> args) async {
     'AWAITING_DATA' => PeriodDataAvailability.awaitingData,
     _ => throw ArgumentError.value(args[10], 'dataAvailability'),
   };
-  final scheduleKind = switch (args[11]) {
-    'DAILY' => PeriodScheduleKind.daily,
-    'TIMES_PER_WEEK' => PeriodScheduleKind.timesPerWeek,
-    _ => throw ArgumentError.value(args[11], 'scheduleKind'),
-  };
-  final schedule = PeriodSchedule(
-    kind: scheduleKind,
-    frequencyCount: int.parse(args[12]),
-  );
   final input = PeriodEvaluationInput(
     periodKey: args[0],
     effectiveRuleVersion: args[1],
@@ -43,7 +33,6 @@ Future<void> main(List<String> args) async {
     target: kind,
     qualifyingTotal: args[9],
     dataAvailability: availability,
-    schedule: schedule,
   );
   final result = await const PeriodEvaluationEngine().evaluate(input);
   stdout.write('${_wireState(result.state)}|${_wireReason(result.reason)}');

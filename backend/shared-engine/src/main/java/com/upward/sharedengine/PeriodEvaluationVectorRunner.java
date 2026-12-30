@@ -7,11 +7,11 @@ public final class PeriodEvaluationVectorRunner {
     }
 
     public static void main(String[] args) {
-        if (args.length != 13) {
+        if (args.length != 11) {
             throw new IllegalArgumentException(
                     "Usage: PeriodEvaluationVectorRunner <periodKey> <ruleVersion> <startMs> <endMs> "
                             + "<evaluationMs> <excused> <targetKind> <lowerBound|-> <upperBound|-> "
-                            + "<qualifyingTotal> <dataAvailability> <scheduleKind> <frequencyCount>"
+                            + "<qualifyingTotal> <dataAvailability>"
             );
         }
 
@@ -20,10 +20,6 @@ public final class PeriodEvaluationVectorRunner {
         BigDecimal lowerBound = decimalOrNull(args[7]);
         BigDecimal upperBound = decimalOrNull(args[8]);
         var target = new PeriodEvaluationEngine.Target(targetKind, lowerBound, upperBound);
-        var schedule = new PeriodEvaluationEngine.Schedule(
-                PeriodEvaluationEngine.ScheduleKind.valueOf(args[11]),
-                Integer.parseInt(args[12])
-        );
         var input = new PeriodEvaluationEngine.Input(
                 args[0],
                 args[1],
@@ -33,8 +29,7 @@ public final class PeriodEvaluationVectorRunner {
                 Boolean.parseBoolean(args[5]),
                 target,
                 new BigDecimal(args[9]),
-                PeriodEvaluationEngine.DataAvailability.valueOf(args[10]),
-                schedule
+                PeriodEvaluationEngine.DataAvailability.valueOf(args[10])
         );
         var result = PeriodEvaluationEngine.evaluate(input);
         System.out.print(result.state().name() + "|" + result.reason().name());

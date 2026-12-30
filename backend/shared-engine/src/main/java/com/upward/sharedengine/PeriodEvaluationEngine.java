@@ -37,49 +37,6 @@ public final class PeriodEvaluationEngine {
         AWAITING_DATA
     }
 
-    /**
-     * The schedule kind that generated the period boundaries supplied in
-     * {@link Input}.  Boundary derivation belongs to issue #11; the evaluator
-     * carries the schedule through to the result so downstream streak and
-     * explanation consumers know which schedule shaped this period.
-     */
-    public enum ScheduleKind {
-        /** One session required per calendar day. */
-        DAILY,
-        /** N sessions required within a rolling week window. */
-        TIMES_PER_WEEK,
-    }
-
-    public static final class Schedule {
-        private final ScheduleKind kind;
-        /**
-         * Number of qualifying sessions that constitute one complete period.
-         * Always 1 for {@link ScheduleKind#DAILY}; 1–7 for
-         * {@link ScheduleKind#TIMES_PER_WEEK}.
-         */
-        private final int frequencyCount;
-
-        public Schedule(ScheduleKind kind, int frequencyCount) {
-            this.kind = Objects.requireNonNull(kind, "scheduleKind");
-            if (frequencyCount < 1) {
-                throw new IllegalArgumentException("frequencyCount must be at least 1");
-            }
-            if (kind == ScheduleKind.TIMES_PER_WEEK && frequencyCount > 7) {
-                throw new IllegalArgumentException(
-                        "frequencyCount for TIMES_PER_WEEK must not exceed 7");
-            }
-            this.frequencyCount = frequencyCount;
-        }
-
-        public ScheduleKind kind() {
-            return kind;
-        }
-
-        public int frequencyCount() {
-            return frequencyCount;
-        }
-    }
-
     public static final class Target {
         private final TargetKind kind;
         private final BigDecimal lowerBound;
@@ -147,7 +104,6 @@ public final class PeriodEvaluationEngine {
         private final Target target;
         private final BigDecimal qualifyingTotal;
         private final DataAvailability dataAvailability;
-        private final Schedule schedule;
 
         public Input(
                 String periodKey,
@@ -158,8 +114,7 @@ public final class PeriodEvaluationEngine {
                 boolean excused,
                 Target target,
                 BigDecimal qualifyingTotal,
-                DataAvailability dataAvailability,
-                Schedule schedule
+                DataAvailability dataAvailability
         ) {
             if (periodKey == null || periodKey.isBlank()) {
                 throw new IllegalArgumentException("periodKey must not be blank");
@@ -173,7 +128,6 @@ public final class PeriodEvaluationEngine {
             Objects.requireNonNull(target, "target");
             requireNonNegative(qualifyingTotal, "qualifying total");
             Objects.requireNonNull(dataAvailability, "dataAvailability");
-            Objects.requireNonNull(schedule, "schedule");
 
             this.periodKey = periodKey;
             this.effectiveRuleVersion = effectiveRuleVersion;
@@ -184,7 +138,6 @@ public final class PeriodEvaluationEngine {
             this.target = target;
             this.qualifyingTotal = qualifyingTotal;
             this.dataAvailability = dataAvailability;
-            this.schedule = schedule;
         }
 
         public String periodKey() {
@@ -222,10 +175,6 @@ public final class PeriodEvaluationEngine {
         public DataAvailability dataAvailability() {
             return dataAvailability;
         }
-
-        public Schedule schedule() {
-            return schedule;
-        }
     }
 
     public static final class Result {
@@ -233,15 +182,12 @@ public final class PeriodEvaluationEngine {
         private final String effectiveRuleVersion;
         private final State state;
         private final Reason reason;
-        private final Schedule schedule;
 
-        public Result(String periodKey, String effectiveRuleVersion, State state, Reason reason,
-                      Schedule schedule) {
+        public Result(String periodKey, String effectiveRuleVersion, State state, Reason reason) {
             this.periodKey = Objects.requireNonNull(periodKey, "periodKey");
             this.effectiveRuleVersion = Objects.requireNonNull(effectiveRuleVersion, "effectiveRuleVersion");
             this.state = Objects.requireNonNull(state, "state");
             this.reason = Objects.requireNonNull(reason, "reason");
-            this.schedule = Objects.requireNonNull(schedule, "schedule");
         }
 
         public String periodKey() {
@@ -258,10 +204,6 @@ public final class PeriodEvaluationEngine {
 
         public Reason reason() {
             return reason;
-        }
-
-        public Schedule schedule() {
-            return schedule;
         }
     }
 
@@ -310,8 +252,7 @@ public final class PeriodEvaluationEngine {
     }
 
     private static Result result(Input input, State state, Reason reason) {
-        return new Result(input.periodKey(), input.effectiveRuleVersion(), state, reason,
-                input.schedule());
+        return new Result(input.periodKey(), input.effectiveRuleVersion(), state, reason);
     }
 
     private static void requireNonNegative(BigDecimal value, String name) {
