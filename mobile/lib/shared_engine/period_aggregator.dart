@@ -7,24 +7,7 @@
 ///
 /// All records must carry the same [periodKey] as this aggregator.  Records
 /// from a different period are rejected immediately.
-///
-/// Aggregation is measurement-aware:
-/// - [MeasurementKind.occurrence] — each distinct record contributes `1`
-///   regardless of its stored value.  Use for boolean/occurrence habits.
-/// - [MeasurementKind.value] — each distinct record contributes its decimal
-///   value.  Use for count, duration, quantity and currency habits.
 library;
-
-/// Controls how individual record values are combined into the period total.
-enum MeasurementKind {
-  /// Each distinct qualifying record counts as one occurrence regardless of
-  /// the value it carries.  Corresponds to the `BOOLEAN` measurement type.
-  occurrence,
-
-  /// Each distinct qualifying record contributes its decimal value to the
-  /// total.  Corresponds to `COUNT`, `DURATION`, `QUANTITY` and `CURRENCY`.
-  value,
-}
 
 final class QualifyingRecord {
   QualifyingRecord({
@@ -45,13 +28,11 @@ final class QualifyingRecord {
   final String periodKey;
 
   /// Decimal string value (e.g. "4", "0.5").  Must be non-negative.
-  /// For [MeasurementKind.occurrence] habits this value is ignored; the
-  /// aggregator contributes 1 per distinct record regardless.
   final String value;
 }
 
 final class PeriodAggregator {
-  PeriodAggregator(this.periodKey, this.measurementKind) {
+  PeriodAggregator(this.periodKey) {
     if (periodKey.trim().isEmpty) {
       throw ArgumentError.value(
         periodKey,
@@ -62,10 +43,8 @@ final class PeriodAggregator {
   }
 
   final String periodKey;
-  final MeasurementKind measurementKind;
 
-  /// Insertion-ordered map from record id to the contribution it makes.
-  /// For [MeasurementKind.occurrence] all entries have value `'1'`.
+  /// Insertion-ordered map from record id to decimal string value.
   final Map<String, String> _seen = {};
 
   /// Adds one record.  Returns [this] for fluent chaining.
@@ -76,11 +55,7 @@ final class PeriodAggregator {
         "does not match aggregator period key '$periodKey'",
       );
     }
-    if (!_seen.containsKey(record.recordId)) {
-      _seen[record.recordId] = measurementKind == MeasurementKind.occurrence
-          ? '1'
-          : record.value;
-    }
+    _seen.putIfAbsent(record.recordId, () => record.value);
     return this;
   }
 
@@ -92,11 +67,7 @@ final class PeriodAggregator {
     return this;
   }
 
-  /// Sum of all deduplicated contributions as a decimal string.
-  ///
-  /// For [MeasurementKind.occurrence] this equals the count of distinct
-  /// records.  For [MeasurementKind.value] it is the sum of their decimal
-  /// values.
+  /// Sum of all deduplicated record values as a decimal string.
   String total() {
     if (_seen.isEmpty) return '0';
     // BigInt accumulation avoids floating-point rounding.
@@ -138,8 +109,7 @@ void _requireNonNegative(String value, String name) {
 ({bool negative, BigInt coefficient, int scale}) _parseDec(String value) {
   final match = RegExp(r'^([+-]?)(\d+)(?:\.(\d*))?$').firstMatch(value);
   if (match == null) {
-    throw ArgumentError.value(
-        value, 'decimal', 'must be a plain base-10 value');
+    throw ArgumentError.value(value, 'decimal', 'must be a plain base-10 value');
   }
   final fractional = match.group(3) ?? '';
   final digits = '${match.group(2)}$fractional';
