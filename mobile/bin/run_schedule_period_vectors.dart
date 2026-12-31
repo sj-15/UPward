@@ -5,6 +5,8 @@
 ///   activeDays(-) intervalDays  anchorEpochDay  evaluationInstantMs
 ///
 /// Output: REST_DAY  or  periodKey|startMs|endMs|scheduleKind|frequencyCount
+library;
+
 import 'dart:io';
 
 import 'package:upward_mobile/shared_engine/period_evaluation_engine.dart';
