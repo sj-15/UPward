@@ -59,7 +59,7 @@ void main() {
       // 2026-12-30 10:00 UTC (Wednesday)
       const ms = 1798624800000;
       final b = p.periodFor(ms)!;
-      expect(b.periodKey, '2026-W52-mon');
+      expect(b.periodKey, '2026-W53-mon');
       expect(b.startEpochMillis, 1798416000000); // Mon 2026-12-28 00:00 UTC
       expect(b.endExclusiveEpochMillis, 1799020800000); // Mon 2027-01-04 00:00 UTC
       expect(b.schedule.frequencyCount, 5);
@@ -72,7 +72,7 @@ void main() {
       final p = SchedulePeriodizer(rule, 'UTC');
       const ms = 1798624800000;
       final b = p.periodFor(ms)!;
-      expect(b.periodKey, '2026-W52-sun');
+      expect(b.periodKey, '2026-W53-sun');
       expect(b.startEpochMillis, 1798329600000); // Sun 2026-12-27 00:00 UTC
       expect(b.endExclusiveEpochMillis, 1798934400000); // Sun 2027-01-03 00:00 UTC
     });
