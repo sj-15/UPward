@@ -12,14 +12,16 @@ class PeriodAggregatorTest {
 
     private static final String PERIOD = "2026-12-30";
 
+    // ── VALUE mode (COUNT, DURATION, QUANTITY, CURRENCY) ─────────────────────
+
     @Test
-    void emptyAggregatorTotalsZero() {
-        assertEquals(BigDecimal.ZERO, new PeriodAggregator(PERIOD).total());
+    void emptyValueAggregatorTotalsZero() {
+        assertEquals(BigDecimal.ZERO, valueAgg().total());
     }
 
     @Test
-    void twoRecordsAreAddedTogether() {
-        var agg = new PeriodAggregator(PERIOD)
+    void twoValueRecordsAreAddedTogether() {
+        var agg = valueAgg()
                 .add(record("r1", "4"))
                 .add(record("r2", "6"));
         assertEquals(new BigDecimal("10"), agg.total());
@@ -27,8 +29,8 @@ class PeriodAggregatorTest {
     }
 
     @Test
-    void duplicateRecordIdIsCountedOnce() {
-        var agg = new PeriodAggregator(PERIOD)
+    void valueDuplicateIdIsCountedOnce() {
+        var agg = valueAgg()
                 .add(record("r1", "4"))
                 .add(record("r1", "4")); // exact duplicate
         assertEquals(new BigDecimal("4"), agg.total());
@@ -36,9 +38,8 @@ class PeriodAggregatorTest {
     }
 
     @Test
-    void duplicateWithDifferentValueIsCountedOnce() {
-        // Same id, different value -- first seen wins.
-        var agg = new PeriodAggregator(PERIOD)
+    void valueDuplicateWithDifferentValueFirstSeenWins() {
+        var agg = valueAgg()
                 .add(record("r1", "4"))
                 .add(record("r1", "9"));
         assertEquals(new BigDecimal("4"), agg.total());
@@ -46,9 +47,8 @@ class PeriodAggregatorTest {
     }
 
     @Test
-    void multipleRecordsBelowTargetRemainOpen() {
-        // 3 records summing to 9 < target 10 -- caller feeds total to engine.
-        var agg = new PeriodAggregator(PERIOD)
+    void valueMultipleRecordsBelowTargetRemainOpen() {
+        var agg = valueAgg()
                 .add(record("r1", "3"))
                 .add(record("r2", "3"))
                 .add(record("r3", "3"));
@@ -59,9 +59,8 @@ class PeriodAggregatorTest {
     }
 
     @Test
-    void twoRecordsReachingTargetMeetPeriod() {
-        // 4 + 6 = 10 == target 10.
-        var agg = new PeriodAggregator(PERIOD)
+    void valueTwoRecordsReachingTargetMeetPeriod() {
+        var agg = valueAgg()
                 .add(record("r1", "4"))
                 .add(record("r2", "6"));
 
@@ -71,9 +70,8 @@ class PeriodAggregatorTest {
     }
 
     @Test
-    void duplicateRecordsDoNotExceedTarget() {
-        // Without dedup, 4 + 4 = 8 (still open); with dup, still 4 (also open).
-        var agg = new PeriodAggregator(PERIOD)
+    void valueDuplicatesDoNotInflateTotal() {
+        var agg = valueAgg()
                 .add(record("r1", "4"))
                 .add(record("r1", "4")); // duplicate
 
@@ -82,17 +80,85 @@ class PeriodAggregatorTest {
     }
 
     @Test
-    void addAllDelegatesInOrder() {
+    void valueAddAllDelegatesInOrder() {
         var records = List.of(record("a", "2"), record("b", "3"), record("a", "9"));
-        var agg = new PeriodAggregator(PERIOD).addAll(records);
+        var agg = valueAgg().addAll(records);
         // 'a' counted once (value 2), 'b' counted once (value 3).
         assertEquals(new BigDecimal("5"), agg.total());
         assertEquals(2, agg.distinctCount());
     }
 
+    // ── OCCURRENCE mode (BOOLEAN) ─────────────────────────────────────────────
+
+    @Test
+    void emptyOccurrenceAggregatorTotalsZero() {
+        assertEquals(BigDecimal.ZERO, occurrenceAgg().total());
+    }
+
+    @Test
+    void occurrenceEachDistinctRecordContributesOne() {
+        var agg = occurrenceAgg()
+                .add(record("r1", "0"))  // value is irrelevant
+                .add(record("r2", "0"));
+        assertEquals(new BigDecimal("2"), agg.total());
+        assertEquals(2, agg.distinctCount());
+    }
+
+    @Test
+    void occurrenceDuplicateIdIsCountedOnce() {
+        var agg = occurrenceAgg()
+                .add(record("r1", "0"))
+                .add(record("r1", "0")); // duplicate
+        assertEquals(BigDecimal.ONE, agg.total());
+        assertEquals(1, agg.distinctCount());
+    }
+
+    @Test
+    void occurrenceHighStoredValueStillCountsAsOne() {
+        // Even if the stored value is non-zero, OCCURRENCE counts it as 1.
+        var agg = occurrenceAgg()
+                .add(record("r1", "999"));
+        assertEquals(BigDecimal.ONE, agg.total());
+    }
+
+    @Test
+    void occurrenceMeetsMinimumTargetByCount() {
+        // Target: at least 1 session. One BOOLEAN record -> Met.
+        var agg = occurrenceAgg()
+                .add(record("r1", "0"));
+
+        var result = PeriodEvaluationEngine.evaluate(new PeriodEvaluationEngine.Input(
+                PERIOD, "v1", 0, 1000, 500, false,
+                PeriodEvaluationEngine.Target.minimum(BigDecimal.ONE),
+                agg.total(),
+                PeriodEvaluationEngine.DataAvailability.COMPLETE,
+                new PeriodEvaluationEngine.Schedule(PeriodEvaluationEngine.ScheduleKind.DAILY, 1)
+        ));
+        assertEquals(PeriodEvaluationEngine.State.MET, result.state());
+    }
+
+    @Test
+    void occurrenceDuplicatesDoNotMeetTarget() {
+        // Two duplicate records should still count as only 1 occurrence.
+        var agg = occurrenceAgg()
+                .add(record("r1", "0"))
+                .add(record("r1", "0")); // duplicate
+
+        var result = PeriodEvaluationEngine.evaluate(new PeriodEvaluationEngine.Input(
+                PERIOD, "v1", 0, 1000, 500, false,
+                PeriodEvaluationEngine.Target.minimum(new BigDecimal("2")),
+                agg.total(),
+                PeriodEvaluationEngine.DataAvailability.COMPLETE,
+                new PeriodEvaluationEngine.Schedule(PeriodEvaluationEngine.ScheduleKind.DAILY, 1)
+        ));
+        assertEquals(PeriodEvaluationEngine.State.OPEN, result.state());
+    }
+
+    // ── Shared / guard tests ──────────────────────────────────────────────────
+
     @Test
     void recordFromDifferentPeriodIsRejected() {
-        var agg = new PeriodAggregator(PERIOD);
+        var agg = valueAgg();
         var wrongPeriod = new QualifyingRecord("r1", "2026-12-29", new BigDecimal("1"));
         assertThrows(IllegalArgumentException.class, () -> agg.add(wrongPeriod));
     }
@@ -103,6 +169,16 @@ class PeriodAggregatorTest {
                 IllegalArgumentException.class,
                 () -> new QualifyingRecord("r1", PERIOD, new BigDecimal("-1"))
         );
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static PeriodAggregator valueAgg() {
+        return new PeriodAggregator(PERIOD, PeriodAggregator.MeasurementKind.VALUE);
+    }
+
+    private static PeriodAggregator occurrenceAgg() {
+        return new PeriodAggregator(PERIOD, PeriodAggregator.MeasurementKind.OCCURRENCE);
     }
 
     private static QualifyingRecord record(String id, String value) {
@@ -119,7 +195,9 @@ class PeriodAggregatorTest {
                 false,
                 PeriodEvaluationEngine.Target.minimum(new BigDecimal("10")),
                 total,
-                PeriodEvaluationEngine.DataAvailability.COMPLETE
+                PeriodEvaluationEngine.DataAvailability.COMPLETE,
+                new PeriodEvaluationEngine.Schedule(
+                        PeriodEvaluationEngine.ScheduleKind.DAILY, 1)
         ));
     }
 }

@@ -35,7 +35,9 @@ try {
             $lowerBound,
             $upperBound,
             $vector.qualifyingTotal,
-            $vector.dataAvailability
+            $vector.dataAvailability,
+            $vector.scheduleKind,
+            $vector.frequencyCount
         )
         $expected = "$($vector.expectedState)|$($vector.expectedReason)"
         $server = & java -cp $javaOutput com.upward.sharedengine.PeriodEvaluationVectorRunner @arguments

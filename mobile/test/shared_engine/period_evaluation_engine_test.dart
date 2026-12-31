@@ -42,6 +42,17 @@ void main() {
           'Unknown data availability in vector ${vector['id']}',
         ),
       };
+      final scheduleKind = switch (vector['scheduleKind']) {
+        'DAILY' => PeriodScheduleKind.daily,
+        'TIMES_PER_WEEK' => PeriodScheduleKind.timesPerWeek,
+        _ => throw StateError(
+          'Unknown schedule kind in vector ${vector['id']}',
+        ),
+      };
+      final schedule = PeriodSchedule(
+        kind: scheduleKind,
+        frequencyCount: vector['frequencyCount']! as int,
+      );
       final result = await const PeriodEvaluationEngine().evaluate(
         PeriodEvaluationInput(
           periodKey: vector['periodKey']! as String,
@@ -53,6 +64,7 @@ void main() {
           target: target,
           qualifyingTotal: vector['qualifyingTotal']! as String,
           dataAvailability: availability,
+          schedule: schedule,
         ),
       );
 
@@ -101,6 +113,8 @@ void main() {
         'upperBound': null,
         'qualifyingTotal': '10',
         'dataAvailability': 'COMPLETE',
+        'scheduleKind': 'DAILY',
+        'frequencyCount': 1,
       });
     },
   );
@@ -125,6 +139,7 @@ void main() {
         target: PeriodTarget.minimum('1'),
         qualifyingTotal: '-0.1',
         dataAvailability: PeriodDataAvailability.complete,
+        schedule: PeriodSchedule(kind: PeriodScheduleKind.daily, frequencyCount: 1),
       ).toArguments(),
       throwsArgumentError,
     );
@@ -142,6 +157,7 @@ PeriodEvaluationInput _input({PeriodTarget? target, String total = '10'}) =>
       target: target ?? PeriodTarget.minimum('10'),
       qualifyingTotal: total,
       dataAvailability: PeriodDataAvailability.complete,
+      schedule: PeriodSchedule(kind: PeriodScheduleKind.daily, frequencyCount: 1),
     );
 
 String _wireReason(PeriodEvaluationReason reason) => switch (reason) {
