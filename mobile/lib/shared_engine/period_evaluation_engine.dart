@@ -19,6 +19,49 @@ enum PeriodEvaluationReason {
   excusedByRule,
 }
 
+/// The schedule kind that generated the period boundaries in [PeriodEvaluationInput].
+/// Boundary derivation belongs to issue #11; the evaluator carries the schedule
+/// through so downstream streak and explanation consumers know which schedule
+/// shaped this period.
+enum PeriodScheduleKind {
+  /// One session required per calendar day.
+  daily,
+
+  /// N sessions required within a rolling week window.
+  timesPerWeek,
+}
+
+class PeriodSchedule {
+  PeriodSchedule({required this.kind, required this.frequencyCount}) {
+    if (frequencyCount < 1) {
+      throw ArgumentError.value(
+          frequencyCount, 'frequencyCount', 'must be at least 1');
+    }
+    if (kind == PeriodScheduleKind.timesPerWeek && frequencyCount > 7) {
+      throw ArgumentError.value(
+          frequencyCount, 'frequencyCount',
+          'must not exceed 7 for TIMES_PER_WEEK');
+    }
+  }
+
+  final PeriodScheduleKind kind;
+
+  /// Number of qualifying sessions that constitute one complete period.
+  /// Always 1 for [PeriodScheduleKind.daily]; 1–7 for
+  /// [PeriodScheduleKind.timesPerWeek].
+  final int frequencyCount;
+
+  String get wireKind => switch (kind) {
+    PeriodScheduleKind.daily => 'DAILY',
+    PeriodScheduleKind.timesPerWeek => 'TIMES_PER_WEEK',
+  };
+
+  Map<String, Object?> toArguments() => {
+    'scheduleKind': wireKind,
+    'frequencyCount': frequencyCount,
+  };
+}
+
 class PeriodTarget {
   PeriodTarget._(this.kind, this.lowerBound, this.upperBound);
 
@@ -69,6 +112,7 @@ class PeriodEvaluationInput {
     required this.target,
     required this.qualifyingTotal,
     required this.dataAvailability,
+    required this.schedule,
   });
 
   final String periodKey;
@@ -80,6 +124,7 @@ class PeriodEvaluationInput {
   final PeriodTarget target;
   final String qualifyingTotal;
   final PeriodDataAvailability dataAvailability;
+  final PeriodSchedule schedule;
 
   Map<String, Object?> toArguments() {
     if (periodKey.trim().isEmpty) {
@@ -111,6 +156,7 @@ class PeriodEvaluationInput {
         PeriodDataAvailability.unconfirmed => 'UNCONFIRMED',
         PeriodDataAvailability.awaitingData => 'AWAITING_DATA',
       },
+      ...schedule.toArguments(),
     };
   }
 }
@@ -121,6 +167,7 @@ class PeriodEvaluationResult {
     required this.effectiveRuleVersion,
     required this.state,
     required this.reason,
+    required this.schedule,
   });
 
   final String periodKey;
@@ -128,7 +175,13 @@ class PeriodEvaluationResult {
   final PeriodState state;
   final PeriodEvaluationReason reason;
 
-  factory PeriodEvaluationResult.fromWire(Map<Object?, Object?> values) {
+  /// The schedule that shaped this period's boundaries.
+  final PeriodSchedule schedule;
+
+  factory PeriodEvaluationResult.fromWire(
+    Map<Object?, Object?> values,
+    PeriodSchedule schedule,
+  ) {
     final state = values['state'] as String?;
     final reason = values['reason'] as String?;
     return PeriodEvaluationResult(
@@ -136,6 +189,7 @@ class PeriodEvaluationResult {
       effectiveRuleVersion: values['effectiveRuleVersion'] as String? ?? '',
       state: _stateFromWire(state),
       reason: _reasonFromWire(reason),
+      schedule: schedule,
     );
   }
 }
@@ -150,7 +204,7 @@ class PeriodEvaluationEngine {
       if (result == null) {
         throw StateError('Android shared engine returned no evaluation.');
       }
-      return PeriodEvaluationResult.fromWire(result);
+      return PeriodEvaluationResult.fromWire(result, input.schedule);
     }
     return _evaluateInDart(input);
   }
@@ -207,6 +261,7 @@ PeriodEvaluationResult _evaluateInDart(PeriodEvaluationInput input) {
     effectiveRuleVersion: input.effectiveRuleVersion,
     state: state,
     reason: reason,
+    schedule: input.schedule,
   );
 }
 

@@ -1,11 +1,9 @@
 package com.upward.upward_mobile
 
 import com.upward.sharedengine.MinimumPeriodEngine
-import com.upward.sharedengine.PeriodEvaluationEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.math.BigDecimal
 import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
@@ -30,24 +28,6 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "com.upward/shared_engine",
         ).setMethodCallHandler { call, result ->
-            if (call.method == "evaluatePeriod") {
-                val arguments = call.arguments as? Map<*, *>
-                try {
-                    val input = periodEvaluationInput(arguments)
-                    val evaluated = PeriodEvaluationEngine.evaluate(input)
-                    result.success(
-                        mapOf(
-                            "periodKey" to evaluated.periodKey(),
-                            "effectiveRuleVersion" to evaluated.effectiveRuleVersion(),
-                            "state" to evaluated.state().name,
-                            "reason" to evaluated.reason().name,
-                        ),
-                    )
-                } catch (exception: IllegalArgumentException) {
-                    result.error("invalid_arguments", exception.message, null)
-                }
-                return@setMethodCallHandler
-            }
             if (call.method != "evaluate") {
                 result.notImplemented()
                 return@setMethodCallHandler
@@ -78,42 +58,5 @@ class MainActivity : FlutterActivity() {
                 result.error("invalid_arguments", exception.message, null)
             }
         }
-    }
-
-    private fun periodEvaluationInput(arguments: Map<*, *>?): PeriodEvaluationEngine.Input {
-        fun requiredString(name: String): String =
-            arguments?.get(name) as? String
-                ?: throw IllegalArgumentException("$name is required.")
-
-        fun requiredLong(name: String): Long =
-            (arguments?.get(name) as? Number)?.toLong()
-                ?: throw IllegalArgumentException("$name is required.")
-
-        fun optionalDecimal(name: String): BigDecimal? = when (val value = arguments?.get(name)) {
-            null -> null
-            is String -> BigDecimal(value)
-            else -> throw IllegalArgumentException("$name must be a decimal string or null.")
-        }
-
-        val excused = arguments?.get("excused") as? Boolean
-            ?: throw IllegalArgumentException("excused is required.")
-        val targetKind = PeriodEvaluationEngine.TargetKind.valueOf(requiredString("targetKind"))
-        val target = PeriodEvaluationEngine.Target(
-            targetKind,
-            optionalDecimal("lowerBound"),
-            optionalDecimal("upperBound"),
-        )
-
-        return PeriodEvaluationEngine.Input(
-            requiredString("periodKey"),
-            requiredString("effectiveRuleVersion"),
-            requiredLong("periodStartEpochMillis"),
-            requiredLong("periodEndExclusiveEpochMillis"),
-            requiredLong("evaluationInstantEpochMillis"),
-            excused,
-            target,
-            BigDecimal(requiredString("qualifyingTotal")),
-            PeriodEvaluationEngine.DataAvailability.valueOf(requiredString("dataAvailability")),
-        )
     }
 }

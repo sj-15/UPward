@@ -18,17 +18,48 @@ import java.util.Objects;
  * <p>All records must carry the same {@code periodKey}.  Records for a
  * different period are rejected immediately so a caller cannot accidentally
  * contaminate a period's total with data from an adjacent one.
+ *
+ * <p>Aggregation is measurement-aware:
+ * <ul>
+ *   <li>{@link MeasurementKind#OCCURRENCE} — each distinct record contributes
+ *       {@code 1} regardless of its stored value.  Use for boolean/occurrence
+ *       habits (e.g. did the user perform the habit at all?).</li>
+ *   <li>{@link MeasurementKind#VALUE} — each distinct record contributes its
+ *       decimal value.  Use for countable, duration, quantity and currency
+ *       habits (e.g. pages read, minutes exercised, litres drunk).</li>
+ * </ul>
  */
 public final class PeriodAggregator {
 
+    /**
+     * Controls how individual record values are combined into the period total.
+     */
+    public enum MeasurementKind {
+        /**
+         * Each distinct qualifying record counts as one occurrence regardless
+         * of the value it carries.  Corresponds to the {@code BOOLEAN}
+         * measurement type in the habit schema.
+         */
+        OCCURRENCE,
+
+        /**
+         * Each distinct qualifying record contributes its decimal value to the
+         * total.  Corresponds to {@code COUNT}, {@code DURATION},
+         * {@code QUANTITY} and {@code CURRENCY} measurement types.
+         */
+        VALUE,
+    }
+
     private final String periodKey;
+    private final MeasurementKind measurementKind;
     private final Map<String, BigDecimal> seen = new LinkedHashMap<>();
 
-    public PeriodAggregator(String periodKey) {
+    public PeriodAggregator(String periodKey, MeasurementKind measurementKind) {
         if (periodKey == null || periodKey.isBlank()) {
             throw new IllegalArgumentException("periodKey must not be blank");
         }
         this.periodKey = periodKey;
+        this.measurementKind = Objects.requireNonNull(measurementKind, "measurementKind");
     }
 
     /**
@@ -44,7 +75,12 @@ public final class PeriodAggregator {
                     "record period key '" + record.periodKey()
                             + "' does not match aggregator period key '" + periodKey + "'");
         }
-        seen.putIfAbsent(record.recordId(), record.value());
+        if (!seen.containsKey(record.recordId())) {
+            BigDecimal contribution = measurementKind == MeasurementKind.OCCURRENCE
+                    ? BigDecimal.ONE
+                    : record.value();
+            seen.put(record.recordId(), contribution);
+        }
         return this;
     }
 
@@ -61,7 +97,9 @@ public final class PeriodAggregator {
     }
 
     /**
-     * Returns the sum of all deduplicated record values.
+     * Returns the sum of all deduplicated contributions.
+     * For {@link MeasurementKind#OCCURRENCE} this is the count of distinct records.
+     * For {@link MeasurementKind#VALUE} this is the sum of their decimal values.
      */
     public BigDecimal total() {
         return seen.values().stream()

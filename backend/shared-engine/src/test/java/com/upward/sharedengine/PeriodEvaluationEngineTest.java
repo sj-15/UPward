@@ -90,7 +90,9 @@ class PeriodEvaluationEngineTest {
                         false,
                         PeriodEvaluationEngine.Target.minimum(BigDecimal.ONE),
                         new BigDecimal("-1"),
-                        PeriodEvaluationEngine.DataAvailability.COMPLETE
+                        PeriodEvaluationEngine.DataAvailability.COMPLETE,
+                        new PeriodEvaluationEngine.Schedule(
+                                PeriodEvaluationEngine.ScheduleKind.DAILY, 1)
                 )
         );
     }
@@ -111,7 +113,9 @@ class PeriodEvaluationEngineTest {
                 excused,
                 target,
                 total,
-                availability
+                availability,
+                new PeriodEvaluationEngine.Schedule(
+                        PeriodEvaluationEngine.ScheduleKind.DAILY, 1)
         ));
     }
 }
