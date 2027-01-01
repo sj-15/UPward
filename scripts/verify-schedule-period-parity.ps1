@@ -86,7 +86,8 @@ try {
         # Build expected result string
         $partialPrefix = if ($v.expectedIsPartial) { 'PARTIAL:' } else { '' }
         if ($v.expectedIsRestDay) {
-            $expected = 'REST_DAY'
+            # Use expectedOutcomeKind when present (SKIPPED/PAUSED/REST_DAY), else REST_DAY
+            $expected = if ($null -ne $v.expectedOutcomeKind) { $v.expectedOutcomeKind } else { 'REST_DAY' }
         } else {
             $expected = "$partialPrefix$($v.expectedPeriodKey)|$($v.expectedStartMs)|$($v.expectedEndExclusiveMs)|$($v.expectedScheduleKind)|$($v.expectedFrequencyCount)"
         }

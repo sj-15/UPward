@@ -133,7 +133,7 @@
   },
   {
     "id": "selected-weekdays-rest",
-    "description": "SELECTED_WEEKDAYS(MON,WED,FRI): Tuesday 2026-12-29 is a rest day → null.",
+    "description": "SELECTED_WEEKDAYS(MON,WED,FRI): Tuesday 2026-12-29 is a rest day → REST_DAY.",
     "scheduleKind": "SELECTED_WEEKDAYS",
     "timeZone": "UTC",
     "weekStart": "MONDAY",
@@ -151,6 +151,7 @@
     "expectedScheduleKind": null,
     "expectedFrequencyCount": null,
     "expectedIsRestDay": true,
+    "expectedOutcomeKind": "REST_DAY",
     "expectedIsPartial": false
   },
   {
@@ -243,7 +244,7 @@
   },
   {
     "id": "skip-one-off-returns-rest-day",
-    "description": "B4: A one-off skip on 2026-12-31 returns null for DAILY.",
+    "description": "B4: A one-off skip on 2026-12-31 returns SKIPPED for DAILY.",
     "scheduleKind": "DAILY",
     "timeZone": "UTC",
     "weekStart": "MONDAY",
@@ -261,11 +262,12 @@
     "expectedScheduleKind": null,
     "expectedFrequencyCount": null,
     "expectedIsRestDay": true,
+    "expectedOutcomeKind": "SKIPPED",
     "expectedIsPartial": false
   },
   {
     "id": "pause-date-in-range-returns-rest-day",
-    "description": "B4: Pause covering 2026-12-29..2027-01-02 returns null for 2026-12-31.",
+    "description": "B4: Pause covering 2026-12-29..+4 returns PAUSED for 2026-12-31.",
     "scheduleKind": "DAILY",
     "timeZone": "UTC",
     "weekStart": "MONDAY",
@@ -283,6 +285,7 @@
     "expectedScheduleKind": null,
     "expectedFrequencyCount": null,
     "expectedIsRestDay": true,
+    "expectedOutcomeKind": "PAUSED",
     "expectedIsPartial": false
   },
   {

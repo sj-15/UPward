@@ -3,14 +3,11 @@ import 'package:timezone/data/latest.dart' as tz_data;
 
 import 'period_boundary.dart';
 import 'period_evaluation_engine.dart';
+import 'period_outcome.dart';
+import 'periodization_context.dart';
 import 'schedule_rule.dart';
 
-/// Describes active skips and pauses for a given evaluation.
-///
-/// A one-off [skipEpochDay] covers exactly one local calendar date.
-/// A pause covers [pauseStartEpochDay]..[pauseEndEpochDay] inclusive.
-/// When either overlaps the evaluation date, [SchedulePeriodizer.periodFor]
-/// returns `null`.
+/// Active skips and pauses for a given evaluation.
 class SkipContext {
   static const int _absent = -9223372036854775808;
 
@@ -47,35 +44,56 @@ class SkipContext {
   final int pauseStartEpochDay;
   final int pauseEndEpochDay;
 
-  bool isExcused(int epochDay) {
-    if (skipEpochDay != _absent && epochDay == skipEpochDay) { return true; }
+  /// Returns the [PeriodOutcomeKind] this context implies for [epochDay],
+  /// or `null` if the date is not covered by any skip or pause.
+  PeriodOutcomeKind? excusedKind(int epochDay) {
+    if (skipEpochDay != _absent && epochDay == skipEpochDay) {
+      return PeriodOutcomeKind.skipped;
+    }
     if (pauseStartEpochDay != _absent &&
         epochDay >= pauseStartEpochDay &&
-        epochDay <= pauseEndEpochDay) { return true; }
-    return false;
+        epochDay <= pauseEndEpochDay) {
+      return PeriodOutcomeKind.paused;
+    }
+    return null;
   }
+
+  bool isExcused(int epochDay) => excusedKind(epochDay) != null;
 }
 
-/// Derives the [PeriodBoundary] for a habit's [ScheduleRule] and
-/// optional [SkipContext].
+/// Derives the [PeriodOutcome] for a habit's [ScheduleRule] and optional
+/// [SkipContext].
 ///
-/// ## B1 fix — Thursday rule for week keys
-/// The ISO week number in the period key is derived from the Thursday that
-/// falls in the same configured week. This matches the Java implementation
-/// and produces identical keys regardless of week-start setting.
+/// ## Gap 1 — Effective-dated rule and timezone history
+/// Prefer the [SchedulePeriodizer.withContext] constructor. It pins the
+/// effective rule version and the timezone in force when that version became
+/// effective. The caller selects the correct [PeriodizationContext] for each
+/// historical date by walking the ordered version history.
 ///
-/// ## B2 fix — historical local-date path
-/// Use [periodForLocalDate] for ledger records whose local activity date was
-/// fixed at ingestion. This avoids re-deriving the date from an instant +
-/// timezone, so a later profile timezone change cannot move old records.
+/// ## Gap 2 — Typed outcome
+/// [outcomeFor] returns a [PeriodOutcome] with a distinct [PeriodOutcomeKind]
+/// for PERIOD, REST_DAY, SKIPPED and PAUSED. The legacy [periodFor] and
+/// [periodForLocalDate] methods return null for all three non-period cases
+/// and are kept only for backward compatibility.
 ///
-/// ## B4 — skip/pause
-/// A day covered by the [SkipContext] returns `null`.
+/// ## B1 — Thursday rule for week keys
+/// The ISO week number in the period key is derived from the Thursday in the
+/// configured week. Both Java and Dart use this rule.
 ///
-/// ## B3/B5 — partial periods (FR-STK-07)
+/// ## B3/B5 — Partial periods (FR-STK-07)
 /// When [ScheduleRule.effectiveStartEpochDay] falls inside a period (not at
-/// its start), [PeriodBoundary.isPartial] is `true`.
+/// its start), [PeriodBoundary.isPartial] is true.
 class SchedulePeriodizer {
+  /// Preferred constructor. The [context] pins the effective rule version
+  /// and the timezone that was active when this rule version became effective.
+  SchedulePeriodizer.withContext(this._rule, PeriodizationContext context)
+      : _timeZoneId = context.timeZoneId {
+    _ensureTzInitialized();
+    _location = tz.getLocation(_timeZoneId);
+  }
+
+  /// Legacy / test constructor. The [effectiveRuleVersion] in produced
+  /// boundaries will be absent from [PeriodBoundary] (not tracked here).
   SchedulePeriodizer(this._rule, this._timeZoneId) {
     _ensureTzInitialized();
     _location = tz.getLocation(_timeZoneId);
@@ -87,43 +105,81 @@ class SchedulePeriodizer {
 
   static bool _tzInitialized = false;
   static void _ensureTzInitialized() {
-    if (_tzInitialized) return;
+    if (_tzInitialized) { return; }
     tz_data.initializeTimeZones();
     _tzInitialized = true;
   }
 
   // ---------------------------------------------------------------------------
-  // Primary API — for new evaluation instants
+  // Primary typed API — Gap 2
   // ---------------------------------------------------------------------------
 
-  PeriodBoundary? periodFor(
+  /// Returns a [PeriodOutcome] with a distinct [PeriodOutcomeKind] for each
+  /// case: PERIOD, REST_DAY, SKIPPED, PAUSED.
+  PeriodOutcome outcomeFor(
+    int localEpochDay, [
+    SkipContext skipContext = SkipContext.none,
+  ]) {
+    final excused = skipContext.excusedKind(localEpochDay);
+    if (excused != null) {
+      return excused == PeriodOutcomeKind.skipped
+          ? PeriodOutcome.skipped
+          : PeriodOutcome.paused;
+    }
+    final date = _fromEpochDay(localEpochDay);
+    final b = _computeBoundary(date);
+    return b == null ? PeriodOutcome.restDay : PeriodOutcome.period(b);
+  }
+
+  /// Derives the local date from [evaluationInstantMs] using the effective
+  /// zone, then delegates to [outcomeFor].
+  PeriodOutcome outcomeForInstant(
     int evaluationInstantMs, [
     SkipContext skipContext = SkipContext.none,
   ]) {
     final localDt = tz.TZDateTime.fromMillisecondsSinceEpoch(
         _location, evaluationInstantMs);
     final localDate = _localDate(localDt);
-    return periodForLocalDate(
+    return outcomeFor(
         _dateToEpochDay(localDate.year, localDate.month, localDate.day),
         skipContext);
   }
 
   // ---------------------------------------------------------------------------
-  // Historical API — for ingested local activity dates (B2 fix)
+  // Historical API — for ingested local-date epoch-days (B2)
   // ---------------------------------------------------------------------------
 
   /// Derives the period boundary for an already-stored local date represented
-  /// as an epoch-day (days since 1970-01-01 UTC).
+  /// as an epoch-day. Does NOT convert through a timezone, so a later timezone
+  /// change cannot move historical records to a different period.
   ///
-  /// This path does NOT convert through a timezone, so a later timezone change
-  /// cannot move historical records to a different period.
+  /// Deprecated: prefer [outcomeFor].
   PeriodBoundary? periodForLocalDate(
     int localEpochDay, [
     SkipContext skipContext = SkipContext.none,
   ]) {
-    if (skipContext.isExcused(localEpochDay)) return null;
+    final o = outcomeFor(localEpochDay, skipContext);
+    return o.kind == PeriodOutcomeKind.period ? o.boundary : null;
+  }
 
-    final date = _fromEpochDay(localEpochDay);
+  // ---------------------------------------------------------------------------
+  // Legacy instant API
+  // ---------------------------------------------------------------------------
+
+  /// Deprecated: prefer [outcomeForInstant].
+  PeriodBoundary? periodFor(
+    int evaluationInstantMs, [
+    SkipContext skipContext = SkipContext.none,
+  ]) {
+    final o = outcomeForInstant(evaluationInstantMs, skipContext);
+    return o.kind == PeriodOutcomeKind.period ? o.boundary : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Core boundary computation
+  // ---------------------------------------------------------------------------
+
+  PeriodBoundary? _computeBoundary(DateTime date) {
     return switch (_rule.kind) {
       ScheduleKind.daily => _daily(date),
       ScheduleKind.timesPerWeek =>
@@ -165,7 +221,7 @@ class SchedulePeriodizer {
     final startMs = _dayStartMs(wStart);
     final endMs = _dayStartMs(wEnd);
 
-    // B1 fix: Thursday rule. Find the Thursday in this configured week.
+    // B1 fix: Thursday rule.
     final daysToThursday =
         (ScheduleWeekday.thursday.isoValue - _rule.weekStart.isoValue + 7) % 7;
     final thursday = _addDays(wStart, daysToThursday);
@@ -190,7 +246,7 @@ class SchedulePeriodizer {
 
   PeriodBoundary? _selectedWeekday(DateTime date) {
     final dow = ScheduleWeekday.fromIso(date.weekday);
-    if (!_rule.activeDays.contains(dow)) return null;
+    if (!_rule.activeDays.contains(dow)) { return null; }
 
     final startMs = _dayStartMs(date);
     final endMs = _dayStartMs(_addDays(date, 1));
@@ -236,7 +292,7 @@ class SchedulePeriodizer {
     final intervalDays = _rule.intervalDays;
 
     var delta = epochDay - anchorDay;
-    if (delta < 0) delta = 0;
+    if (delta < 0) { delta = 0; }
 
     final periodIndex = delta ~/ intervalDays;
     final periodStartDay = anchorDay + periodIndex * intervalDays;
@@ -264,7 +320,7 @@ class SchedulePeriodizer {
   // ---------------------------------------------------------------------------
 
   bool _isPartial(int periodFirstDay, int periodLastDay) {
-    if (!_rule.hasEffectiveStart) return false;
+    if (!_rule.hasEffectiveStart) { return false; }
     final eff = _rule.effectiveStartEpochDay;
     return eff > periodFirstDay && eff <= periodLastDay;
   }
@@ -287,12 +343,11 @@ class SchedulePeriodizer {
 
   static DateTime _weekStartDate(DateTime date, ScheduleWeekday weekStart) {
     final targetDow = weekStart.isoValue;
-    final currentDow = date.weekday; // 1=Mon…7=Sun
+    final currentDow = date.weekday;
     final daysSince = (currentDow - targetDow + 7) % 7;
     return _addDays(date, -daysSince);
   }
 
-  /// ISO week number and week-based year using the Thursday rule.
   static (int, int) _isoWeekAndYear(DateTime thursday) {
     final jan1 = DateTime.utc(thursday.year, 1, 1);
     final week = ((thursday.difference(jan1).inDays) ~/ 7) + 1;

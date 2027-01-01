@@ -11,6 +11,7 @@ library;
 import 'dart:io';
 
 import 'package:upward_mobile/shared_engine/period_evaluation_engine.dart';
+import 'package:upward_mobile/shared_engine/period_outcome.dart';
 import 'package:upward_mobile/shared_engine/schedule_periodizer.dart';
 import 'package:upward_mobile/shared_engine/schedule_rule.dart';
 
@@ -64,11 +65,14 @@ void main(List<String> args) {
   }
 
   final p = SchedulePeriodizer(rule, timeZone);
-  final b = p.periodFor(evaluationMs, skipCtx);
+  final outcome = p.outcomeForInstant(evaluationMs, skipCtx);
 
-  if (b == null) {
-    stdout.write('REST_DAY');
+  if (outcome.kind != PeriodOutcomeKind.period) {
+    // REST_DAY, SKIPPED or PAUSED — output the kind name
+    stdout.write(outcome.kind.name.toUpperCase()
+        .replaceAll('RESTDAY', 'REST_DAY'));
   } else {
+    final b = outcome.boundary!;
     final kindStr = switch (b.schedule.kind) {
       PeriodScheduleKind.daily => 'DAILY',
       PeriodScheduleKind.timesPerWeek => 'TIMES_PER_WEEK',
@@ -77,7 +81,6 @@ void main(List<String> args) {
     stdout.write(
         '$prefix${b.periodKey}|${b.startEpochMillis}|${b.endExclusiveEpochMillis}|$kindStr|${b.schedule.frequencyCount}');
   }
-}
 
 ScheduleWeekday _parseWeekday(String s) => switch (s) {
       'MONDAY' => ScheduleWeekday.monday,

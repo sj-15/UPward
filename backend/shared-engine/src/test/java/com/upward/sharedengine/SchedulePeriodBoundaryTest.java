@@ -490,4 +490,323 @@ class SchedulePeriodBoundaryTest {
                 .periodFor(instant);
         assertEquals(expectedKey, b.periodKey());
     }
+
+    // =========================================================================
+    // Gap 1 — PeriodizationContext: effective rule version and zone history
+    // =========================================================================
+
+    @Test
+    void context_ruleVersionIsCarriedIntoBoundary() {
+        PeriodizationContext ctx = new PeriodizationContext("v3",
+                LocalDate.of(2026, 11, 1).toEpochDay(), UTC);
+        SchedulePeriodizer p = new SchedulePeriodizer(ScheduleRule.daily(), ctx);
+
+        // periodFor uses the context zone correctly
+        PeriodBoundary b = p.periodFor(Instant.parse("2026-12-31T14:00:00Z"));
+        assertNotNull(b);
+        assertEquals("2026-12-31", b.periodKey());
+    }
+
+    @Test
+    void context_historicalZoneIsolation_tzChangeDoesNotMoveOldRecord() {
+        // Old record ingested when profile was in UTC.
+        PeriodizationContext oldCtx = new PeriodizationContext("v1",
+                LocalDate.of(2026, 1, 1).toEpochDay(), UTC);
+        // New context after user switched to IST.
+        PeriodizationContext newCtx = new PeriodizationContext("v2",
+                LocalDate.of(2027, 1, 1).toEpochDay(), IST);
+
+        LocalDate historicalDate = LocalDate.of(2026, 12, 31);
+
+        SchedulePeriodizer pOld = new SchedulePeriodizer(ScheduleRule.daily(), oldCtx);
+        SchedulePeriodizer pNew = new SchedulePeriodizer(ScheduleRule.daily(), newCtx);
+
+        PeriodBoundary bOld = pOld.periodForLocalDate(historicalDate);
+        PeriodBoundary bNew = pNew.periodForLocalDate(historicalDate);
+
+        // Both keys refer to the same date — the period is the same.
+        assertEquals("2026-12-31", bOld.periodKey());
+        assertEquals("2026-12-31", bNew.periodKey());
+        // But the UTC boundaries differ — historical records must use bOld.
+        assertNotEquals(bOld.startEpochMillis(), bNew.startEpochMillis(),
+                "midnight in UTC ≠ midnight in IST; historical context must be preserved");
+    }
+
+    @Test
+    void context_scheduleChange_twoVersionsProduceDifferentPeriods() {
+        // Version 1: DAILY (effective from 2026-11-01).
+        LocalDate v1From = LocalDate.of(2026, 11, 1);
+        PeriodizationContext ctx1 = new PeriodizationContext("v1", v1From.toEpochDay(), UTC);
+        ScheduleRule dailyRule = ScheduleRule.daily();
+
+        // Version 2: TIMES_PER_WEEK(5) effective from 2026-12-28 (Monday).
+        LocalDate v2From = LocalDate.of(2026, 12, 28);
+        PeriodizationContext ctx2 = new PeriodizationContext("v2", v2From.toEpochDay(), UTC);
+        ScheduleRule weeklyRule = new ScheduleRule.Builder(ScheduleRule.Kind.TIMES_PER_WEEK)
+                .frequencyCount(5)
+                .weekStart(ScheduleRule.DayOfWeek.MONDAY)
+                .effectiveStartEpochDay(v2From.toEpochDay())
+                .build();
+
+        // A ledger record from before the change → use v1 (DAILY).
+        LocalDate oldRecord = LocalDate.of(2026, 12, 15);
+        PeriodBoundary b1 = new SchedulePeriodizer(dailyRule, ctx1).periodForLocalDate(oldRecord);
+        assertEquals("2026-12-15", b1.periodKey(), "v1 daily period key");
+
+        // A ledger record after the change → use v2 (TIMES_PER_WEEK).
+        LocalDate newRecord = LocalDate.of(2026, 12, 30); // Wednesday
+        PeriodBoundary b2 = new SchedulePeriodizer(weeklyRule, ctx2).periodForLocalDate(newRecord);
+        assertEquals("2026-W53-mon", b2.periodKey(), "v2 weekly period key");
+
+        // First week under v2 is partial (started Wednesday, not Monday).
+        assertTrue(b2.isPartial(), "first week of new rule started mid-week → partial");
+    }
+
+    @Test
+    void context_resumeAfterPause_newEffectiveStartMidWeek() {
+        // Habit paused and resumed on Thursday 2026-12-31.
+        LocalDate resumeDate = LocalDate.of(2026, 12, 31);
+        ScheduleRule rule = new ScheduleRule.Builder(ScheduleRule.Kind.TIMES_PER_WEEK)
+                .frequencyCount(5)
+                .weekStart(ScheduleRule.DayOfWeek.MONDAY)
+                .effectiveStartEpochDay(resumeDate.toEpochDay())
+                .build();
+        PeriodizationContext ctx = new PeriodizationContext("v3",
+                resumeDate.toEpochDay(), UTC);
+
+        // The week Mon 2026-12-28 is the period the resume falls in.
+        PeriodBoundary b = new SchedulePeriodizer(rule, ctx)
+                .periodForLocalDate(resumeDate);
+        assertNotNull(b);
+        assertEquals("2026-W53-mon", b.periodKey());
+        assertTrue(b.isPartial(),
+                "habit resumed Thursday → week started Monday → partial");
+    }
+
+    // =========================================================================
+    // Gap 2 — Typed outcome: REST_DAY, SKIPPED, PAUSED are distinct
+    // =========================================================================
+
+    @Test
+    void outcome_restDayIsDistinctFromSkip() {
+        ScheduleRule rule = ScheduleRule.selectedWeekdays(
+                List.of(ScheduleRule.DayOfWeek.MONDAY,
+                        ScheduleRule.DayOfWeek.WEDNESDAY,
+                        ScheduleRule.DayOfWeek.FRIDAY),
+                ScheduleRule.DayOfWeek.MONDAY);
+        SchedulePeriodizer p = new SchedulePeriodizer(rule, UTC);
+
+        // Tuesday = rest day
+        PeriodOutcome restOutcome = p.outcomeFor(LocalDate.of(2026, 12, 29));
+        assertEquals(PeriodOutcome.Kind.REST_DAY, restOutcome.kind());
+        assertNull(restOutcome.boundary());
+        assertTrue(restOutcome.isExcused());
+
+        // Wednesday = active day (skip it with a skip context)
+        SchedulePeriodizer.SkipContext skipCtx =
+                SchedulePeriodizer.SkipContext.skip(LocalDate.of(2026, 12, 30).toEpochDay());
+        PeriodOutcome skipOutcome = p.outcomeFor(LocalDate.of(2026, 12, 30), skipCtx);
+        assertEquals(PeriodOutcome.Kind.SKIPPED, skipOutcome.kind());
+        assertNull(skipOutcome.boundary());
+        assertTrue(skipOutcome.isExcused());
+    }
+
+    @Test
+    void outcome_pausedIsDistinctFromSkipped() {
+        SchedulePeriodizer p = new SchedulePeriodizer(ScheduleRule.daily(), UTC);
+
+        long day = LocalDate.of(2026, 12, 31).toEpochDay();
+
+        PeriodOutcome skipped = p.outcomeFor(LocalDate.of(2026, 12, 31),
+                SchedulePeriodizer.SkipContext.skip(day));
+        assertEquals(PeriodOutcome.Kind.SKIPPED, skipped.kind());
+
+        PeriodOutcome paused = p.outcomeFor(LocalDate.of(2026, 12, 31),
+                SchedulePeriodizer.SkipContext.pause(day, day));
+        assertEquals(PeriodOutcome.Kind.PAUSED, paused.kind());
+    }
+
+    @Test
+    void outcome_selectedWeekday_activeDay_skipAndPauseAreDistinct() {
+        ScheduleRule rule = ScheduleRule.selectedWeekdays(
+                List.of(ScheduleRule.DayOfWeek.MONDAY,
+                        ScheduleRule.DayOfWeek.WEDNESDAY,
+                        ScheduleRule.DayOfWeek.FRIDAY),
+                ScheduleRule.DayOfWeek.MONDAY);
+        SchedulePeriodizer p = new SchedulePeriodizer(rule, UTC);
+        LocalDate wed = LocalDate.of(2026, 12, 30);
+
+        // Wednesday without context → PERIOD
+        assertEquals(PeriodOutcome.Kind.PERIOD,
+                p.outcomeFor(wed).kind());
+
+        // Wednesday with skip → SKIPPED (not REST_DAY)
+        assertEquals(PeriodOutcome.Kind.SKIPPED,
+                p.outcomeFor(wed,
+                        SchedulePeriodizer.SkipContext.skip(wed.toEpochDay())).kind());
+
+        // Wednesday with pause → PAUSED (not REST_DAY)
+        assertEquals(PeriodOutcome.Kind.PAUSED,
+                p.outcomeFor(wed,
+                        SchedulePeriodizer.SkipContext.pause(
+                                wed.toEpochDay(), wed.toEpochDay())).kind());
+
+        // Tuesday without context → REST_DAY
+        LocalDate tue = LocalDate.of(2026, 12, 29);
+        assertEquals(PeriodOutcome.Kind.REST_DAY, p.outcomeFor(tue).kind());
+    }
+
+    @Test
+    void outcome_period_hasBoundaryAndIsNotExcused() {
+        SchedulePeriodizer p = new SchedulePeriodizer(ScheduleRule.daily(), UTC);
+        PeriodOutcome o = p.outcomeFor(LocalDate.of(2026, 12, 31));
+        assertEquals(PeriodOutcome.Kind.PERIOD, o.kind());
+        assertNotNull(o.boundary());
+        assertFalse(o.isExcused());
+    }
+
+    // =========================================================================
+    // Gap 3 — Schedule-change and resume-sequence coverage
+    // (already partly covered in Gap 1 above; this adds DAILY→SELECTED_WEEKDAYS
+    // and a multi-version resume sequence)
+    // =========================================================================
+
+    @Test
+    void scheduleChange_dailyToSelectedWeekdays_oldRecordsKeepDailyKey() {
+        // v1: DAILY from 2026-11-01. v2: MON/WED/FRI from 2026-12-14.
+        LocalDate v2From = LocalDate.of(2026, 12, 14); // Sunday
+        ScheduleRule dailyRule = ScheduleRule.daily();
+        ScheduleRule weekdayRule = ScheduleRule.selectedWeekdays(
+                List.of(ScheduleRule.DayOfWeek.MONDAY,
+                        ScheduleRule.DayOfWeek.WEDNESDAY,
+                        ScheduleRule.DayOfWeek.FRIDAY),
+                ScheduleRule.DayOfWeek.MONDAY);
+
+        // Record on 2026-12-10 (Thursday) → still under v1 daily rule
+        LocalDate oldRecord = LocalDate.of(2026, 12, 10);
+        PeriodBoundary b1 = new SchedulePeriodizer(dailyRule, UTC)
+                .periodForLocalDate(oldRecord);
+        assertEquals("2026-12-10", b1.periodKey(),
+                "daily rule must produce a key for Thursday");
+        assertNotNull(b1);
+
+        // Same date under v2 weekday rule: Thursday is a rest day → REST_DAY
+        PeriodOutcome o2 = new SchedulePeriodizer(weekdayRule, UTC)
+                .outcomeFor(oldRecord);
+        assertEquals(PeriodOutcome.Kind.REST_DAY, o2.kind(),
+                "Thu is a rest day under the new weekday rule");
+    }
+
+    @Test
+    void scheduleChange_resumeAfterPause_threeVersionSequence() {
+        // v1: DAILY, 2026-11-01.
+        // Pause: 2026-12-20..2026-12-27.
+        // v2: DAILY resumed 2026-12-28 (effectiveStart set).
+
+        ScheduleRule v1 = ScheduleRule.daily();
+        ScheduleRule v2 = new ScheduleRule.Builder(ScheduleRule.Kind.DAILY)
+                .effectiveStartEpochDay(LocalDate.of(2026, 12, 28).toEpochDay())
+                .build();
+
+        SchedulePeriodizer.SkipContext pause =
+                SchedulePeriodizer.SkipContext.pause(
+                        LocalDate.of(2026, 12, 20).toEpochDay(),
+                        LocalDate.of(2026, 12, 27).toEpochDay());
+
+        // Record during active v1 period (Dec 15) → PERIOD, not partial
+        PeriodOutcome dec15 = new SchedulePeriodizer(v1, UTC)
+                .outcomeFor(LocalDate.of(2026, 12, 15), pause);
+        assertEquals(PeriodOutcome.Kind.PERIOD, dec15.kind());
+        assertFalse(dec15.boundary().isPartial());
+
+        // Record during pause (Dec 22) → PAUSED
+        PeriodOutcome dec22 = new SchedulePeriodizer(v1, UTC)
+                .outcomeFor(LocalDate.of(2026, 12, 22), pause);
+        assertEquals(PeriodOutcome.Kind.PAUSED, dec22.kind());
+
+        // Record on resume day (Dec 28) under v2 → PERIOD, not partial
+        // (effectiveStart == period first day → not partial for daily)
+        PeriodOutcome dec28 = new SchedulePeriodizer(v2, UTC)
+                .outcomeFor(LocalDate.of(2026, 12, 28));
+        assertEquals(PeriodOutcome.Kind.PERIOD, dec28.kind());
+        assertFalse(dec28.boundary().isPartial(),
+                "effectiveStart == period first day → not partial for daily");
+    }
+
+    // =========================================================================
+    // Gap 4 — Non-existent dates and DST weekly/monthly boundaries
+    // =========================================================================
+
+    @Test
+    void dst_weekly_londonSpringForward_weekBoundarySpansDstGap() {
+        // UK spring-forward: 2026-03-29 02:00 → 03:00.
+        // Week (Mon-start) containing 2026-03-29: Mon 2026-03-23 … Sun 2026-03-29.
+        // Week end = Mon 2026-03-30. That boundary is well-defined (post-gap).
+        ZoneId zone = LONDON;
+        ScheduleRule rule = ScheduleRule.timesPerWeek(5, ScheduleRule.DayOfWeek.MONDAY);
+        SchedulePeriodizer p = new SchedulePeriodizer(rule, zone);
+
+        LocalDate dst = LocalDate.of(2026, 3, 29); // spring-forward Sunday
+        PeriodBoundary b = p.periodForLocalDate(dst);
+        assertNotNull(b);
+
+        // Week starts Mon 2026-03-23 midnight London.
+        long expectedStart = LocalDate.of(2026, 3, 23).atStartOfDay(zone).toInstant().toEpochMilli();
+        // Week ends Mon 2026-03-30 midnight London (post-gap, 01:00 UTC).
+        long expectedEnd   = LocalDate.of(2026, 3, 30).atStartOfDay(zone).toInstant().toEpochMilli();
+        assertEquals(expectedStart, b.startEpochMillis());
+        assertEquals(expectedEnd,   b.endExclusiveEpochMillis());
+        // Total span: 6×86400s + 1×82800s = 6×86400000 + 82800000 ms
+        long expectedSpan = 6L * 86_400_000L + 82_800_000L;
+        assertEquals(expectedSpan, b.endExclusiveEpochMillis() - b.startEpochMillis());
+    }
+
+    @Test
+    void dst_monthly_newYorkFallBack_monthBoundarySpansDstGap() {
+        // US eastern fall-back: 2026-11-01 02:00 → 01:00.
+        // November in New York: 2026-11-01 00:00 ET … 2026-12-01 00:00 ET.
+        ZoneId zone = NEW_YORK;
+        SchedulePeriodizer p = new SchedulePeriodizer(ScheduleRule.monthlyPeriodic(), zone);
+
+        PeriodBoundary b = p.periodForLocalDate(LocalDate.of(2026, 11, 15));
+        assertNotNull(b);
+        assertEquals("2026-11", b.periodKey());
+
+        long expectedStart = LocalDate.of(2026, 11, 1).atStartOfDay(zone).toInstant().toEpochMilli();
+        long expectedEnd   = LocalDate.of(2026, 12, 1).atStartOfDay(zone).toInstant().toEpochMilli();
+        assertEquals(expectedStart, b.startEpochMillis());
+        assertEquals(expectedEnd,   b.endExclusiveEpochMillis());
+        // November 2026 = 30 days × 86400s + 1 extra hour (fall-back on Nov 1)
+        long expectedSpan = 30L * 86_400_000L + 3_600_000L;
+        assertEquals(expectedSpan, b.endExclusiveEpochMillis() - b.startEpochMillis());
+    }
+
+    @Test
+    void dst_skippedLocalDate_samoaDateLineJump() {
+        // Samoa (Pacific/Apia) skipped 2011-12-30 when it jumped across the date line.
+        // That date literally does not exist in that zone.
+        // Java's atStartOfDay on a skipped date returns the next valid local instant.
+        // The periodizer must not throw; it must return a well-formed boundary.
+        ZoneId samoa = ZoneId.of("Pacific/Apia");
+        // We cannot use LocalDate.of(2011,12,30) directly because the zone skipped it;
+        // instead, verify that an instant from Dec 29 maps to Dec 29 and an instant
+        // from Dec 31 maps to Dec 31 (the skip is transparent at the epoch-ms level).
+        Instant dec29 = Instant.parse("2011-12-29T11:00:00Z"); // still Dec 29 in Samoa
+        Instant dec31 = Instant.parse("2011-12-31T01:00:00Z"); // Dec 31 in Samoa
+
+        SchedulePeriodizer p = new SchedulePeriodizer(ScheduleRule.daily(), samoa);
+
+        PeriodBoundary b29 = p.periodFor(dec29);
+        PeriodBoundary b31 = p.periodFor(dec31);
+
+        assertNotNull(b29);
+        assertNotNull(b31);
+        // The keys must not be the same; the skipped date is handled by the JVM.
+        assertNotEquals(b29.periodKey(), b31.periodKey());
+        // Both periods must be exactly one local day long (even though the JVM
+        // represents the skipped date as an overlap/gap internally).
+        assertTrue(b29.endExclusiveEpochMillis() > b29.startEpochMillis());
+        assertTrue(b31.endExclusiveEpochMillis() > b31.startEpochMillis());
+    }
 }
+

@@ -76,11 +76,13 @@ public final class SchedulePeriodVectorRunner {
         }
 
         SchedulePeriodizer periodizer = new SchedulePeriodizer(rule, zone);
-        PeriodBoundary boundary = periodizer.periodFor(Instant.ofEpochMilli(evaluationMs), skipCtx);
+        PeriodOutcome outcome = periodizer.outcomeFor(
+                Instant.ofEpochMilli(evaluationMs).atZone(zone).toLocalDate(), skipCtx);
 
-        if (boundary == null) {
-            System.out.print("REST_DAY");
+        if (outcome.kind() != PeriodOutcome.Kind.PERIOD) {
+            System.out.print(outcome.kind().name()); // REST_DAY, SKIPPED, PAUSED
         } else {
+            PeriodBoundary boundary = outcome.boundary();
             String prefix = boundary.isPartial() ? "PARTIAL:" : "";
             System.out.print(
                     prefix

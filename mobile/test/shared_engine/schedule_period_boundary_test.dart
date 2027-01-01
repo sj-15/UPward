@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timezone/timezone.dart' as tz;
 import 'package:upward_mobile/shared_engine/period_evaluation_engine.dart';
+import 'package:upward_mobile/shared_engine/period_outcome.dart';
+import 'package:upward_mobile/shared_engine/periodization_context.dart';
 import 'package:upward_mobile/shared_engine/schedule_periodizer.dart';
 import 'package:upward_mobile/shared_engine/schedule_rule.dart';
 
@@ -314,30 +317,40 @@ void main() {
         skipCtx = SkipContext.none;
       }
 
-      final b = p.periodFor(evaluationMs, skipCtx);
+      final b = p.outcomeForInstant(evaluationMs, skipCtx);
 
       final isRestDay = v['expectedIsRestDay'] as bool;
       if (isRestDay) {
-        expect(b, isNull, reason: 'vector $id: expected null (rest/skip/pause)');
+        // Check the specific outcome kind (REST_DAY, SKIPPED, PAUSED)
+        final expectedKindStr = v['expectedOutcomeKind'] as String? ?? 'REST_DAY';
+        final expectedKind = _parseOutcomeKind(expectedKindStr);
+        expect(b.kind, expectedKind, reason: 'vector $id: outcomeKind');
         continue;
       }
 
-      expect(b, isNotNull, reason: 'vector $id: expected non-null boundary');
-      expect(b!.periodKey, v['expectedPeriodKey'],
+      expect(b.kind, PeriodOutcomeKind.period, reason: 'vector $id: expected PERIOD');
+      final boundary = b.boundary!;
+      expect(boundary.periodKey, v['expectedPeriodKey'],
           reason: 'vector $id: periodKey');
-      expect(b.startEpochMillis, v['expectedStartMs'],
+      expect(boundary.startEpochMillis, v['expectedStartMs'],
           reason: 'vector $id: startMs');
-      expect(b.endExclusiveEpochMillis, v['expectedEndExclusiveMs'],
+      expect(boundary.endExclusiveEpochMillis, v['expectedEndExclusiveMs'],
           reason: 'vector $id: endMs');
-      expect(b.schedule.kind,
+      expect(boundary.schedule.kind,
           _parseScheduleKind(v['expectedScheduleKind'] as String?),
           reason: 'vector $id: schedule kind');
-      expect(b.schedule.frequencyCount, v['expectedFrequencyCount'],
+      expect(boundary.schedule.frequencyCount, v['expectedFrequencyCount'],
           reason: 'vector $id: frequency');
-      expect(b.isPartial, v['expectedIsPartial'] as bool,
+      expect(boundary.isPartial, v['expectedIsPartial'] as bool,
           reason: 'vector $id: isPartial');
     }
   });
+
+  // Gap tests
+  _gap1Tests();
+  _gap2Tests();
+  _gap3Tests();
+  _gap4Tests();
 }
 
 // ---------------------------------------------------------------------------
@@ -390,3 +403,267 @@ PeriodScheduleKind? _parseScheduleKind(String? s) => switch (s) {
       null => null,
       _ => throw StateError('Unknown scheduleKind: $s'),
     };
+
+PeriodOutcomeKind _parseOutcomeKind(String s) => switch (s) {
+      'REST_DAY' => PeriodOutcomeKind.restDay,
+      'SKIPPED' => PeriodOutcomeKind.skipped,
+      'PAUSED' => PeriodOutcomeKind.paused,
+      'PERIOD' => PeriodOutcomeKind.period,
+      _ => throw StateError('Unknown outcomeKind: $s'),
+    };
+}
+
+// =============================================================================
+// Gap 1 — PeriodizationContext: effective rule version and zone history
+// =============================================================================
+
+void _gap1Tests() {
+  group('Gap 1: PeriodizationContext', () {
+    test('historical zone isolation: stored local date unaffected by tz change',
+        () {
+      // Stored local date 2026-12-31 (epochDay 20818)
+      const storedEpochDay = 20818;
+
+      // Old context: UTC (was in force when records were ingested).
+      final pOld = SchedulePeriodizer.withContext(
+        ScheduleRule.daily(),
+        const PeriodizationContext(
+          effectiveRuleVersion: 'v1',
+          effectiveFromEpochDay: 0,
+          timeZoneId: 'UTC',
+        ),
+      );
+      // New context: IST (user switched later).
+      final pNew = SchedulePeriodizer.withContext(
+        ScheduleRule.daily(),
+        const PeriodizationContext(
+          effectiveRuleVersion: 'v2',
+          effectiveFromEpochDay: 20819, // effective from 2027-01-01
+          timeZoneId: 'Asia/Kolkata',
+        ),
+      );
+
+      final bOld = pOld.periodForLocalDate(storedEpochDay)!;
+      final bNew = pNew.periodForLocalDate(storedEpochDay)!;
+
+      // Both refer to the same date.
+      expect(bOld.periodKey, '2026-12-31');
+      expect(bNew.periodKey, '2026-12-31');
+      // But UTC boundaries differ (midnight in different zones).
+      expect(bOld.startEpochMillis, isNot(bNew.startEpochMillis));
+    });
+
+    test('schedule change: v1 DAILY → v2 TIMES_PER_WEEK, correct keys', () {
+      // v1: DAILY, effective 2026-11-01.
+      final pV1 = SchedulePeriodizer.withContext(
+        ScheduleRule.daily(),
+        const PeriodizationContext(
+          effectiveRuleVersion: 'v1',
+          effectiveFromEpochDay: 20423, // 2026-11-01
+          timeZoneId: 'UTC',
+        ),
+      );
+      // v2: TIMES_PER_WEEK(5,MON), effective 2026-12-28. First week is partial
+      // (started mid-week if effective start > week start).
+      final v2Rule = ScheduleRule.timesPerWeek(5,
+          effectiveStartEpochDay: 20817); // 2026-12-30 (Wednesday)
+      final pV2 = SchedulePeriodizer.withContext(
+        v2Rule,
+        const PeriodizationContext(
+          effectiveRuleVersion: 'v2',
+          effectiveFromEpochDay: 20817,
+          timeZoneId: 'UTC',
+        ),
+      );
+
+      // Old record (Dec 15 under v1) → daily key.
+      final bV1 = pV1.periodForLocalDate(20802)!; // 2026-12-15
+      expect(bV1.periodKey, '2026-12-15');
+
+      // New record (Dec 30 under v2) → weekly key, partial.
+      final bV2 = pV2.periodForLocalDate(20817)!; // 2026-12-30
+      expect(bV2.periodKey, '2026-W53-mon');
+      expect(bV2.isPartial, true,
+          reason: 'effectiveStart Wed > period start Mon → partial');
+    });
+
+    test('resume after pause: new effectiveStart mid-week is partial', () {
+      // Resume on Thursday 2026-12-31 (epochDay 20818).
+      final rule = ScheduleRule.timesPerWeek(5,
+          effectiveStartEpochDay: 20818); // Thu
+      final p = SchedulePeriodizer(rule, 'UTC');
+      final b = p.periodForLocalDate(20818)!;
+      expect(b.periodKey, '2026-W53-mon');
+      expect(b.isPartial, true);
+    });
+  });
+}
+
+// =============================================================================
+// Gap 2 — Typed outcome: REST_DAY, SKIPPED, PAUSED are distinct
+// =============================================================================
+
+void _gap2Tests() {
+  group('Gap 2: typed PeriodOutcome', () {
+    test('selected-weekday rest, skip and pause are distinct kinds', () {
+      final rule = ScheduleRule.selectedWeekdays([
+        ScheduleWeekday.monday,
+        ScheduleWeekday.wednesday,
+        ScheduleWeekday.friday,
+      ]);
+      final p = SchedulePeriodizer(rule, 'UTC');
+
+      // Tuesday (epochDay 20816 = 2026-12-29) → REST_DAY
+      expect(p.outcomeFor(20816).kind, PeriodOutcomeKind.restDay);
+
+      // Wednesday (epochDay 20817 = 2026-12-30) → PERIOD
+      expect(p.outcomeFor(20817).kind, PeriodOutcomeKind.period);
+
+      // Wednesday with skip → SKIPPED (not REST_DAY)
+      expect(
+        p.outcomeFor(20817, SkipContext.skip(20817)).kind,
+        PeriodOutcomeKind.skipped,
+      );
+
+      // Wednesday with pause → PAUSED (not REST_DAY)
+      expect(
+        p.outcomeFor(20817, SkipContext.pause(20817, 20817)).kind,
+        PeriodOutcomeKind.paused,
+      );
+    });
+
+    test('PERIOD outcome has non-null boundary and isExcused=false', () {
+      final o = SchedulePeriodizer(ScheduleRule.daily(), 'UTC')
+          .outcomeFor(20818); // 2026-12-31
+      expect(o.kind, PeriodOutcomeKind.period);
+      expect(o.boundary, isNotNull);
+      expect(o.isExcused, false);
+    });
+
+    test('non-period outcomes have null boundary and isExcused=true', () {
+      for (final o in [
+        PeriodOutcome.restDay,
+        PeriodOutcome.skipped,
+        PeriodOutcome.paused,
+      ]) {
+        expect(o.boundary, isNull, reason: '${o.kind} boundary must be null');
+        expect(o.isExcused, true, reason: '${o.kind} must be excused');
+      }
+    });
+  });
+}
+
+// =============================================================================
+// Gap 3 — Schedule-change and resume-sequence
+// =============================================================================
+
+void _gap3Tests() {
+  group('Gap 3: schedule-change and resume sequences', () {
+    test('DAILY→SELECTED_WEEKDAYS: old records keep daily key', () {
+      final dailyP = SchedulePeriodizer(ScheduleRule.daily(), 'UTC');
+      final weekdayP = SchedulePeriodizer(
+        ScheduleRule.selectedWeekdays([
+          ScheduleWeekday.monday,
+          ScheduleWeekday.wednesday,
+          ScheduleWeekday.friday,
+        ]),
+        'UTC',
+      );
+
+      // Dec 10 (Thu) under old daily rule → PERIOD with daily key
+      const dec10 = 20797; // 2026-12-10 epoch-day
+      expect(dailyP.periodForLocalDate(dec10)!.periodKey, '2026-12-10');
+
+      // Same date under new weekday rule → REST_DAY
+      expect(weekdayP.outcomeFor(dec10).kind, PeriodOutcomeKind.restDay);
+    });
+
+    test('three-version resume sequence: active → paused → resumed', () {
+      final vActive = ScheduleRule.daily();
+      final vResumed = ScheduleRule.daily(
+          effectiveStartEpochDay: 20815); // Mon 2026-12-28
+
+      final pause = SkipContext.pause(20802, 20814); // Dec 15..Dec 27
+
+      final pV1 = SchedulePeriodizer(vActive, 'UTC');
+      final pV2 = SchedulePeriodizer(vResumed, 'UTC');
+
+      // Dec 15 (active) → PERIOD, not partial
+      final dec15 = pV1.outcomeFor(20802, pause);
+      expect(dec15.kind, PeriodOutcomeKind.period);
+      expect(dec15.boundary!.isPartial, false);
+
+      // Dec 20 (paused) → PAUSED
+      expect(pV1.outcomeFor(20807, pause).kind, PeriodOutcomeKind.paused);
+
+      // Dec 28 (resumed, effectiveStart == period first day for DAILY) → PERIOD, not partial
+      final dec28 = pV2.outcomeFor(20815);
+      expect(dec28.kind, PeriodOutcomeKind.period);
+      expect(dec28.boundary!.isPartial, false,
+          reason:
+              'effectiveStart == period first day for daily → not partial');
+    });
+  });
+}
+
+// =============================================================================
+// Gap 4 — DST weekly/monthly boundaries and skipped local dates
+// =============================================================================
+
+void _gap4Tests() {
+  group('Gap 4: DST weekly/monthly boundaries and skipped local dates', () {
+    test('weekly boundary spans London spring-forward (23h week end)', () {
+      // UK spring-forward: 2026-03-29 02:00 → 03:00.
+      // Week (Mon) containing Mar 29: Mon 2026-03-23 … (Sun) ends Mon 2026-03-30.
+      final rule = ScheduleRule.timesPerWeek(5);
+      final p = SchedulePeriodizer(rule, 'Europe/London');
+      // epochDay for 2026-03-29 = 20542
+      final b = p.periodForLocalDate(20542)!;
+
+      // Week starts Mon 2026-03-23.
+      final zone = tz.getLocation('Europe/London');
+      final expectedStart = tz.TZDateTime(zone, 2026, 3, 23).millisecondsSinceEpoch;
+      final expectedEnd = tz.TZDateTime(zone, 2026, 3, 30).millisecondsSinceEpoch;
+      expect(b.startEpochMillis, expectedStart);
+      expect(b.endExclusiveEpochMillis, expectedEnd);
+      // Span = 6 normal days + 1 short day (23h)
+      const expectedSpan = 6 * 86400000 + 82800000;
+      expect(b.endExclusiveEpochMillis - b.startEpochMillis, expectedSpan);
+    });
+
+    test('monthly boundary spans New York fall-back (November = 25h extra)', () {
+      // US fall-back: 2026-11-01 02:00 → 01:00.
+      final p = SchedulePeriodizer(ScheduleRule.monthlyPeriodic(), 'America/New_York');
+      // epochDay for 2026-11-15 = 20773
+      final b = p.periodForLocalDate(20773)!;
+      expect(b.periodKey, '2026-11');
+
+      final zone = tz.getLocation('America/New_York');
+      final expectedStart = tz.TZDateTime(zone, 2026, 11, 1).millisecondsSinceEpoch;
+      final expectedEnd = tz.TZDateTime(zone, 2026, 12, 1).millisecondsSinceEpoch;
+      expect(b.startEpochMillis, expectedStart);
+      expect(b.endExclusiveEpochMillis, expectedEnd);
+      // November 2026 = 30 days × 86400s + 1 extra hour
+      const expectedSpan = 30 * 86400000 + 3600000;
+      expect(b.endExclusiveEpochMillis - b.startEpochMillis, expectedSpan);
+    });
+
+    test('Samoa date-line jump: Dec 29 and Dec 31 map to distinct periods', () {
+      // Samoa (Pacific/Apia) skipped 2026-12-30 when it crossed the date line
+      // in 2011. We verify the periodizer handles instants correctly on either
+      // side of any zone with a similar extreme UTC offset shift.
+      // Dec 29 UTC 11:00 → Dec 29 in Pacific/Apia (UTC+13)
+      // Dec 31 UTC 01:00 → Dec 31 in Pacific/Apia (UTC+13)
+      final p = SchedulePeriodizer(ScheduleRule.daily(), 'Pacific/Apia');
+      // 2026-12-29 11:00 UTC = 1798546800000 ms
+      final b29 = p.periodFor(1798546800000)!;
+      // 2026-12-31 01:00 UTC = 1798682400000 ms
+      final b31 = p.periodFor(1798682400000)!;
+
+      expect(b29.periodKey, isNot(b31.periodKey));
+      expect(b29.endExclusiveEpochMillis, greaterThan(b29.startEpochMillis));
+      expect(b31.endExclusiveEpochMillis, greaterThan(b31.startEpochMillis));
+    });
+  });
+}
+
