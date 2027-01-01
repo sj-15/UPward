@@ -1,5 +1,6 @@
 package com.upward.sharedengine;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -15,17 +16,23 @@ import java.util.Objects;
  * <h2>Schedule kinds</h2>
  * <ul>
  *   <li>{@link Kind#DAILY} — one obligation every calendar day.</li>
- *   <li>{@link Kind#TIMES_PER_WEEK} — N obligations within a Monday-to-Sunday
- *       (or configured week-start) week window; the whole week is one period.</li>
+ *   <li>{@link Kind#TIMES_PER_WEEK} — N obligations within a configured week
+ *       window; the whole week is one period.</li>
  *   <li>{@link Kind#SELECTED_WEEKDAYS} — obligations on specific weekdays only;
- *       each active day is its own period (same as DAILY but with rest days).</li>
- *   <li>{@link Kind#WEEKLY_TOTAL} — a single value target accumulated over the
- *       full week; the week is one period.</li>
- *   <li>{@link Kind#MONTHLY_PERIODIC} — one obligation per calendar month; the
- *       month is one period.</li>
- *   <li>{@link Kind#CUSTOM_INTERVAL} — an obligation every N days starting from
- *       a known anchor date; each N-day window is one period.</li>
+ *       each active day is its own period.</li>
+ *   <li>{@link Kind#WEEKLY_TOTAL} — a single value target over the full week;
+ *       the week is one period.</li>
+ *   <li>{@link Kind#MONTHLY_PERIODIC} — one obligation per calendar month.</li>
+ *   <li>{@link Kind#CUSTOM_INTERVAL} — an obligation every N days from an anchor
+ *       date; each N-day window is one period.</li>
  * </ul>
+ *
+ * <h2>Effective start</h2>
+ * <p>{@link #effectiveStartEpochDay()} records the first local calendar day on
+ * which this rule version was active.  The periodizer uses it to classify the
+ * first (potentially partial) period as Excused when the habit started mid-period
+ * (FR-STK-07).  A value of {@code Long.MIN_VALUE} means "no effective start
+ * constraint" — the rule has always been active.
  */
 public final class ScheduleRule {
 
@@ -68,33 +75,39 @@ public final class ScheduleRule {
     private final Kind kind;
 
     // TIMES_PER_WEEK / WEEKLY_TOTAL
-    private final int frequencyCount;      // sessions per week
-    private final DayOfWeek weekStart;     // start of the week (default MONDAY)
+    private final int frequencyCount;
+    private final DayOfWeek weekStart;
 
     // SELECTED_WEEKDAYS
     private final List<DayOfWeek> activeDays;
 
     // CUSTOM_INTERVAL
-    private final int intervalDays;        // e.g. 2 → every other day
-    private final long anchorEpochDay;     // any date that is the start of a known interval
+    private final int intervalDays;
+    private final long anchorEpochDay;
+
+    // Effective start (epoch-day). Long.MIN_VALUE = no constraint.
+    private final long effectiveStartEpochDay;
 
     private ScheduleRule(Builder b) {
-        this.kind           = Objects.requireNonNull(b.kind, "kind");
-        this.frequencyCount = b.frequencyCount;
-        this.weekStart      = b.weekStart != null ? b.weekStart : DayOfWeek.MONDAY;
-        this.activeDays     = b.activeDays != null
-                ? Collections.unmodifiableList(b.activeDays)
+        this.kind                  = Objects.requireNonNull(b.kind, "kind");
+        this.frequencyCount        = b.frequencyCount;
+        this.weekStart             = b.weekStart != null ? b.weekStart : DayOfWeek.MONDAY;
+        // Defensive copy before making unmodifiable (B-misc).
+        this.activeDays            = b.activeDays != null
+                ? Collections.unmodifiableList(new ArrayList<>(b.activeDays))
                 : Collections.emptyList();
-        this.intervalDays   = b.intervalDays;
-        this.anchorEpochDay = b.anchorEpochDay;
+        this.intervalDays          = b.intervalDays;
+        this.anchorEpochDay        = b.anchorEpochDay;
+        this.effectiveStartEpochDay = b.effectiveStartEpochDay;
     }
 
-    public Kind kind()          { return kind; }
-    public int frequencyCount() { return frequencyCount; }
-    public DayOfWeek weekStart(){ return weekStart; }
-    public List<DayOfWeek> activeDays() { return activeDays; }
-    public int intervalDays()   { return intervalDays; }
-    public long anchorEpochDay(){ return anchorEpochDay; }
+    public Kind kind()                    { return kind; }
+    public int frequencyCount()           { return frequencyCount; }
+    public DayOfWeek weekStart()          { return weekStart; }
+    public List<DayOfWeek> activeDays()   { return activeDays; }
+    public int intervalDays()             { return intervalDays; }
+    public long anchorEpochDay()          { return anchorEpochDay; }
+    public long effectiveStartEpochDay()  { return effectiveStartEpochDay; }
 
     // -------------------------------------------------------------------------
     // Factory helpers
@@ -147,16 +160,18 @@ public final class ScheduleRule {
         private List<DayOfWeek> activeDays;
         private int intervalDays = 1;
         private long anchorEpochDay = 0;
+        private long effectiveStartEpochDay = Long.MIN_VALUE;
 
         public Builder(Kind kind) {
             this.kind = kind;
         }
 
-        public Builder frequencyCount(int v) { this.frequencyCount = v; return this; }
-        public Builder weekStart(DayOfWeek v) { this.weekStart = v; return this; }
-        public Builder activeDays(List<DayOfWeek> v) { this.activeDays = v; return this; }
-        public Builder intervalDays(int v) { this.intervalDays = v; return this; }
-        public Builder anchorEpochDay(long v) { this.anchorEpochDay = v; return this; }
+        public Builder frequencyCount(int v)           { this.frequencyCount = v; return this; }
+        public Builder weekStart(DayOfWeek v)          { this.weekStart = v; return this; }
+        public Builder activeDays(List<DayOfWeek> v)   { this.activeDays = v; return this; }
+        public Builder intervalDays(int v)             { this.intervalDays = v; return this; }
+        public Builder anchorEpochDay(long v)          { this.anchorEpochDay = v; return this; }
+        public Builder effectiveStartEpochDay(long v)  { this.effectiveStartEpochDay = v; return this; }
 
         public ScheduleRule build() {
             validate();

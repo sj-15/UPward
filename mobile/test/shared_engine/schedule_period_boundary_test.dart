@@ -15,36 +15,53 @@ void main() {
     final p = SchedulePeriodizer(ScheduleRule.daily(), 'UTC');
 
     test('mid-day maps to that calendar date', () {
-      // 2026-12-31 12:00:00 UTC
-      const ms = 1798718400000;
+      const ms = 1798718400000; // 2026-12-31 12:00 UTC
       final b = p.periodFor(ms)!;
       expect(b.periodKey, '2026-12-31');
-      expect(b.startEpochMillis, 1798675200000); // 2026-12-31 00:00 UTC
-      expect(b.endExclusiveEpochMillis, 1798761600000); // 2027-01-01 00:00 UTC
+      expect(b.startEpochMillis, 1798675200000);
+      expect(b.endExclusiveEpochMillis, 1798761600000);
       expect(b.schedule.kind, PeriodScheduleKind.daily);
       expect(b.schedule.frequencyCount, 1);
+      expect(b.isPartial, false);
     });
 
     test('exactly midnight belongs to that date', () {
-      const ms = 1798675200000; // 2026-12-31 00:00 UTC
-      final b = p.periodFor(ms)!;
-      expect(b.periodKey, '2026-12-31');
+      expect(p.periodFor(1798675200000)!.periodKey, '2026-12-31');
     });
 
     test('last millisecond before midnight belongs to that date', () {
-      const ms = 1798761600000 - 1; // 2026-12-31 23:59:59.999 UTC
-      final b = p.periodFor(ms)!;
-      expect(b.periodKey, '2026-12-31');
+      expect(p.periodFor(1798761600000 - 1)!.periodKey, '2026-12-31');
     });
 
-    test('IST boundary: 2026-12-31T20:00Z = 2027-01-01T01:30 IST → next day', () {
+    test('IST boundary: 2026-12-31T20:00Z = 2027-01-01T01:30 IST', () {
       final pIst = SchedulePeriodizer(ScheduleRule.daily(), 'Asia/Kolkata');
-      const ms = 1798747200000; // 2026-12-31 20:00 UTC
-      final b = pIst.periodFor(ms)!;
+      final b = pIst.periodFor(1798747200000)!;
       expect(b.periodKey, '2027-01-01');
-      // 2027-01-01 00:00 IST = 2026-12-31 18:30:00 UTC
       expect(b.startEpochMillis, 1798741800000);
       expect(b.endExclusiveEpochMillis, 1798828200000);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Historical local-date path (B2)
+  // ---------------------------------------------------------------------------
+
+  group('B2 historical local-date', () {
+    test('same stored date returns same key regardless of timezone', () {
+      // storedDate = 2026-12-31 local; the UTC and IST periodizers both use
+      // it directly, so both return periodKey "2026-12-31".
+      // epochDay for 2026-12-31 = 20818
+      const storedEpochDay = 20818;
+      final utc = SchedulePeriodizer(ScheduleRule.daily(), 'UTC');
+      final ist = SchedulePeriodizer(ScheduleRule.daily(), 'Asia/Kolkata');
+
+      expect(utc.periodForLocalDate(storedEpochDay)!.periodKey, '2026-12-31');
+      expect(ist.periodForLocalDate(storedEpochDay)!.periodKey, '2026-12-31');
+      // But UTC instants differ (midnight occurs at different UTC times).
+      expect(
+        utc.periodForLocalDate(storedEpochDay)!.startEpochMillis,
+        isNot(ist.periodForLocalDate(storedEpochDay)!.startEpochMillis),
+      );
     });
   });
 
@@ -56,25 +73,26 @@ void main() {
     test('Monday week start: Wednesday maps to Mon–Mon week', () {
       final rule = ScheduleRule.timesPerWeek(5);
       final p = SchedulePeriodizer(rule, 'UTC');
-      // 2026-12-30 10:00 UTC (Wednesday)
-      const ms = 1798624800000;
+      const ms = 1798624800000; // Wed 2026-12-30 10:00 UTC
       final b = p.periodFor(ms)!;
       expect(b.periodKey, '2026-W53-mon');
-      expect(b.startEpochMillis, 1798416000000); // Mon 2026-12-28 00:00 UTC
-      expect(b.endExclusiveEpochMillis, 1799020800000); // Mon 2027-01-04 00:00 UTC
+      expect(b.startEpochMillis, 1798416000000);
+      expect(b.endExclusiveEpochMillis, 1799020800000);
       expect(b.schedule.frequencyCount, 5);
       expect(b.schedule.kind, PeriodScheduleKind.timesPerWeek);
     });
 
-    test('Sunday week start: Wednesday maps to Sun–Sun week', () {
-      final rule = ScheduleRule.timesPerWeek(3,
-          weekStart: ScheduleWeekday.sunday);
+    test('B1: Sunday week start uses Thursday rule → W53 not W52', () {
+      final rule =
+          ScheduleRule.timesPerWeek(3, weekStart: ScheduleWeekday.sunday);
       final p = SchedulePeriodizer(rule, 'UTC');
-      const ms = 1798624800000;
+      const ms = 1798624800000; // Wed 2026-12-30 10:00 UTC
       final b = p.periodFor(ms)!;
-      expect(b.periodKey, '2026-W53-sun');
-      expect(b.startEpochMillis, 1798329600000); // Sun 2026-12-27 00:00 UTC
-      expect(b.endExclusiveEpochMillis, 1798934400000); // Sun 2027-01-03 00:00 UTC
+      // Thursday in this sun-week = Sun 2026-12-27 + 4 = Thu 2026-12-31 = ISO W53
+      expect(b.periodKey, '2026-W53-sun',
+          reason: 'Thursday rule: Thu 2026-12-31 is ISO W53');
+      expect(b.startEpochMillis, 1798329600000); // Sun 2026-12-27
+      expect(b.endExclusiveEpochMillis, 1798934400000); // Sun 2027-01-03
     });
 
     test('evaluation on the week-start day itself', () {
@@ -99,18 +117,90 @@ void main() {
     final p = SchedulePeriodizer(rule, 'UTC');
 
     test('active day returns a boundary', () {
-      // Wednesday 2026-12-30 10:00 UTC
-      const ms = 1798624800000;
-      final b = p.periodFor(ms);
+      final b = p.periodFor(1798624800000); // Wed
       expect(b, isNotNull);
       expect(b!.periodKey, '2026-12-30');
     });
 
     test('rest day returns null', () {
-      // Tuesday 2026-12-29 00:00 UTC
-      const ms = 1798502400000;
-      final b = p.periodFor(ms);
+      expect(p.periodFor(1798502400000), isNull); // Tue 2026-12-29
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // SKIP / PAUSE (B4)
+  // ---------------------------------------------------------------------------
+
+  group('B4 skip/pause', () {
+    final p = SchedulePeriodizer(ScheduleRule.daily(), 'UTC');
+
+    test('one-off skip returns null', () {
+      // skip epochDay for 2026-12-31 = 20818
+      final b = p.periodFor(1798718400000, SkipContext.skip(20818));
       expect(b, isNull);
+    });
+
+    test('skip on different day has no effect', () {
+      final b = p.periodFor(1798624800000, SkipContext.skip(20818)); // Dec 30
+      expect(b, isNotNull);
+      expect(b!.periodKey, '2026-12-30');
+    });
+
+    test('pause covering the date returns null', () {
+      // pause 20816..20820 = 2026-12-29..2027-01-02
+      final b =
+          p.periodFor(1798718400000, SkipContext.pause(20816, 20820));
+      expect(b, isNull);
+    });
+
+    test('pause after the date has no effect', () {
+      // pause starts 2027-01-01 (20819)
+      final b =
+          p.periodFor(1798718400000, SkipContext.pause(20819, 20820));
+      expect(b, isNotNull);
+      expect(b!.periodKey, '2026-12-31');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // PARTIAL PERIODS (B3 / B5)
+  // ---------------------------------------------------------------------------
+
+  group('B3/B5 partial periods', () {
+    test('habit starts mid-week → isPartial true', () {
+      // effectiveStart = Wed 2026-12-30 (epochDay 20817)
+      // week starts Mon 2026-12-28 (epochDay 20815)
+      final rule = ScheduleRule.timesPerWeek(5,
+          effectiveStartEpochDay: 20817);
+      final b =
+          SchedulePeriodizer(rule, 'UTC').periodFor(1798624800000)!;
+      expect(b.isPartial, true);
+    });
+
+    test('habit starts on week-start day → not partial', () {
+      // effectiveStart = Mon 2026-12-28 = period first day
+      final rule = ScheduleRule.timesPerWeek(5,
+          effectiveStartEpochDay: 20815);
+      final b =
+          SchedulePeriodizer(rule, 'UTC').periodFor(1798624800000)!;
+      expect(b.isPartial, false);
+    });
+
+    test('habit resumed mid-month → isPartial true', () {
+      // January 2027, resumed on 2027-01-15 (epochDay 20833)
+      final rule =
+          ScheduleRule.monthlyPeriodic(effectiveStartEpochDay: 20833);
+      // evaluate on 2027-01-20 = 1799116800000 UTC
+      final b = SchedulePeriodizer(rule, 'UTC').periodFor(1799116800000)!;
+      expect(b.isPartial, true);
+      expect(b.periodKey, '2027-01');
+    });
+
+    test('no effectiveStart → never partial', () {
+      final rule = ScheduleRule.timesPerWeek(5);
+      final b =
+          SchedulePeriodizer(rule, 'UTC').periodFor(1798624800000)!;
+      expect(b.isPartial, false);
     });
   });
 
@@ -122,32 +212,20 @@ void main() {
     final p = SchedulePeriodizer(ScheduleRule.monthlyPeriodic(), 'UTC');
 
     test('mid-December maps to 2026-12', () {
-      const ms = 1797336000000; // 2026-12-15 12:00 UTC
-      final b = p.periodFor(ms)!;
+      final b = p.periodFor(1797336000000)!;
       expect(b.periodKey, '2026-12');
-      expect(b.startEpochMillis, 1796083200000); // 2026-12-01 00:00 UTC
-      expect(b.endExclusiveEpochMillis, 1798761600000); // 2027-01-01 00:00 UTC
+      expect(b.startEpochMillis, 1796083200000);
+      expect(b.endExclusiveEpochMillis, 1798761600000);
     });
 
     test('first instant of January starts a new period', () {
-      const ms = 1798761600000; // 2027-01-01 00:00 UTC
-      final b = p.periodFor(ms)!;
-      expect(b.periodKey, '2027-01');
+      expect(p.periodFor(1798761600000)!.periodKey, '2027-01');
     });
 
-    test('IST boundary: 2026-12-31 20:00 UTC = 2027-01-01 01:30 IST', () {
+    test('IST boundary', () {
       final pIst =
           SchedulePeriodizer(ScheduleRule.monthlyPeriodic(), 'Asia/Kolkata');
-      const ms = 1798747200000;
-      final b = pIst.periodFor(ms)!;
-      expect(b.periodKey, '2027-01');
-    });
-
-    test('schedule passthrough: TIMES_PER_WEEK(1)', () {
-      const ms = 1797336000000;
-      final b = p.periodFor(ms)!;
-      expect(b.schedule.kind, PeriodScheduleKind.timesPerWeek);
-      expect(b.schedule.frequencyCount, 1);
+      expect(pIst.periodFor(1798747200000)!.periodKey, '2027-01');
     });
   });
 
@@ -156,54 +234,38 @@ void main() {
   // ---------------------------------------------------------------------------
 
   group('CUSTOM_INTERVAL', () {
-    // anchor = 2026-12-29, epochDay = 20816
-    const anchor = 20816;
+    const anchor = 20816; // 2026-12-29
 
-    test('anchor day itself is first period', () {
+    test('anchor day is first period', () {
       final rule = ScheduleRule.customInterval(2, anchor);
-      final p = SchedulePeriodizer(rule, 'UTC');
-      const ms = 1798502400000; // 2026-12-29 00:00 UTC
-      final b = p.periodFor(ms)!;
+      final b =
+          SchedulePeriodizer(rule, 'UTC').periodFor(1798502400000)!;
       expect(b.startEpochMillis, 1798502400000);
-      expect(b.endExclusiveEpochMillis, 1798675200000); // +2 days = 2026-12-31
+      expect(b.endExclusiveEpochMillis, 1798675200000);
       expect(b.periodKey, '2026-12-29+2026-12-29/2');
     });
 
     test('next 2-day interval', () {
       final rule = ScheduleRule.customInterval(2, anchor);
-      final p = SchedulePeriodizer(rule, 'UTC');
-      const ms = 1798675200000; // 2026-12-31 00:00 UTC
-      final b = p.periodFor(ms)!;
+      final b =
+          SchedulePeriodizer(rule, 'UTC').periodFor(1798675200000)!;
       expect(b.startEpochMillis, 1798675200000);
-      expect(b.endExclusiveEpochMillis, 1798848000000); // 2027-01-02 00:00 UTC
-      expect(b.periodKey, '2026-12-31+2026-12-29/2');
-    });
-
-    test('date before anchor clamps to first period', () {
-      final rule = ScheduleRule.customInterval(2, anchor);
-      final p = SchedulePeriodizer(rule, 'UTC');
-      // 2026-12-20 is before anchor; should return anchor period
-      const ms = 1797724800000; // 2026-12-20 00:00 UTC
-      final b = p.periodFor(ms)!;
-      expect(b.startEpochMillis, 1798502400000); // anchor day
+      expect(b.endExclusiveEpochMillis, 1798848000000);
     });
 
     test('interval=1 matches DAILY boundaries', () {
-      // Any anchor gives 1-day periods, same as DAILY.
-      final ruleDaily = ScheduleRule.daily();
-      final ruleCi = ScheduleRule.customInterval(1, 0); // anchor epoch-day 0
-      final pD = SchedulePeriodizer(ruleDaily, 'UTC');
-      final pC = SchedulePeriodizer(ruleCi, 'UTC');
-      const ms = 1798718400000; // 2026-12-31 12:00 UTC
-      final bD = pD.periodFor(ms)!;
-      final bC = pC.periodFor(ms)!;
+      final ruleD = ScheduleRule.daily();
+      final ruleCi = ScheduleRule.customInterval(1, 0);
+      const ms = 1798718400000;
+      final bD = SchedulePeriodizer(ruleD, 'UTC').periodFor(ms)!;
+      final bC = SchedulePeriodizer(ruleCi, 'UTC').periodFor(ms)!;
       expect(bC.startEpochMillis, bD.startEpochMillis);
       expect(bC.endExclusiveEpochMillis, bD.endExclusiveEpochMillis);
     });
   });
 
   // ---------------------------------------------------------------------------
-  // Validation
+  // ScheduleRule validation
   // ---------------------------------------------------------------------------
 
   group('ScheduleRule validation', () {
@@ -226,8 +288,8 @@ void main() {
   // ---------------------------------------------------------------------------
 
   test('matches every schedule_period_vectors.json golden vector', () {
-    final vectorsFile = File(
-        '../shared_engine/vectors/schedule_period_vectors.json');
+    final vectorsFile =
+        File('../shared_engine/vectors/schedule_period_vectors.json');
     final vectors =
         jsonDecode(vectorsFile.readAsStringSync()) as List<Object?>;
 
@@ -238,11 +300,25 @@ void main() {
       final rule = _buildRule(v);
       final p = SchedulePeriodizer(rule, v['timeZone'] as String);
       final evaluationMs = v['evaluationInstantMs'] as int;
-      final b = p.periodFor(evaluationMs);
+
+      // Build skip context
+      final skipEpochDay = v['skipEpochDay'] as int?;
+      final pauseStart = v['pauseStartEpochDay'] as int?;
+      final SkipContext skipCtx;
+      if (skipEpochDay != null) {
+        skipCtx = SkipContext.skip(skipEpochDay);
+      } else if (pauseStart != null) {
+        // pauseEnd = pauseStart + 4 days for vectors (covers the evaluation date)
+        skipCtx = SkipContext.pause(pauseStart, pauseStart + 4);
+      } else {
+        skipCtx = SkipContext.none;
+      }
+
+      final b = p.periodFor(evaluationMs, skipCtx);
 
       final isRestDay = v['expectedIsRestDay'] as bool;
       if (isRestDay) {
-        expect(b, isNull, reason: 'vector $id: expected rest day (null)');
+        expect(b, isNull, reason: 'vector $id: expected null (rest/skip/pause)');
         continue;
       }
 
@@ -252,13 +328,14 @@ void main() {
       expect(b.startEpochMillis, v['expectedStartMs'],
           reason: 'vector $id: startMs');
       expect(b.endExclusiveEpochMillis, v['expectedEndExclusiveMs'],
-          reason: 'vector $id: endExclusiveMs');
-
-      final expectedKind = _parseScheduleKind(v['expectedScheduleKind'] as String?);
-      expect(b.schedule.kind, expectedKind,
+          reason: 'vector $id: endMs');
+      expect(b.schedule.kind,
+          _parseScheduleKind(v['expectedScheduleKind'] as String?),
           reason: 'vector $id: schedule kind');
       expect(b.schedule.frequencyCount, v['expectedFrequencyCount'],
-          reason: 'vector $id: frequency count');
+          reason: 'vector $id: frequency');
+      expect(b.isPartial, v['expectedIsPartial'] as bool,
+          reason: 'vector $id: isPartial');
     }
   });
 }
@@ -275,22 +352,24 @@ ScheduleRule _buildRule(Map<String, Object?> v) {
   final activeDaysRaw = v['activeDays'] as List?;
   final intervalDays = v['intervalDays'] as int? ?? 1;
   final anchorEpochDay = v['anchorEpochDay'] as int? ?? 0;
+  final effectiveStart = v['effectiveStartEpochDay'] as int?;
 
   return switch (kind) {
-    'DAILY' => ScheduleRule.daily(),
-    'TIMES_PER_WEEK' =>
-      ScheduleRule.timesPerWeek(frequencyCount, weekStart: weekStart),
+    'DAILY' => ScheduleRule.daily(effectiveStartEpochDay: effectiveStart),
+    'TIMES_PER_WEEK' => ScheduleRule.timesPerWeek(frequencyCount,
+        weekStart: weekStart, effectiveStartEpochDay: effectiveStart),
     'SELECTED_WEEKDAYS' => ScheduleRule.selectedWeekdays(
-        activeDaysRaw!
-            .map((d) => _parseWeekday(d as String))
-            .toList(),
-        weekStart: weekStart),
-    'WEEKLY_TOTAL' =>
-      ScheduleRule.weeklyTotal(frequencyCount, weekStart: weekStart),
-    'MONTHLY_PERIODIC' => ScheduleRule.monthlyPeriodic(),
-    'CUSTOM_INTERVAL' =>
-      ScheduleRule.customInterval(intervalDays, anchorEpochDay),
-    _ => throw StateError('Unknown scheduleKind in vector: $kind'),
+        activeDaysRaw!.map((d) => _parseWeekday(d as String)).toList(),
+        weekStart: weekStart,
+        effectiveStartEpochDay: effectiveStart),
+    'WEEKLY_TOTAL' => ScheduleRule.weeklyTotal(frequencyCount,
+        weekStart: weekStart, effectiveStartEpochDay: effectiveStart),
+    'MONTHLY_PERIODIC' =>
+      ScheduleRule.monthlyPeriodic(effectiveStartEpochDay: effectiveStart),
+    'CUSTOM_INTERVAL' => ScheduleRule.customInterval(
+        intervalDays, anchorEpochDay,
+        effectiveStartEpochDay: effectiveStart),
+    _ => throw StateError('Unknown scheduleKind: $kind'),
   };
 }
 

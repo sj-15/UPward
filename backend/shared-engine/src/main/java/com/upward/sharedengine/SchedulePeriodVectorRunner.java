@@ -1,41 +1,44 @@
 package com.upward.sharedengine;
 
-import java.time.Instant;
-import java.time.ZoneId;
+import java.time.*;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * CLI runner for parity testing.
+ * CLI runner for schedule period parity testing.
  *
- * <p>Arguments (positional, 8 total):
+ * <p>Arguments (positional, 11 total):
  * <ol>
- *   <li>scheduleKind  — DAILY | TIMES_PER_WEEK | SELECTED_WEEKDAYS |
- *                       WEEKLY_TOTAL | MONTHLY_PERIODIC | CUSTOM_INTERVAL</li>
- *   <li>timeZone      — IANA zone id, e.g. UTC or Asia/Kolkata</li>
- *   <li>weekStart     — MONDAY | TUESDAY | … | SUNDAY</li>
- *   <li>frequencyCount — integer</li>
- *   <li>activeDays    — comma-separated MONDAY,… or "-" for none</li>
- *   <li>intervalDays  — integer (CUSTOM_INTERVAL); "1" otherwise</li>
- *   <li>anchorEpochDay — long (CUSTOM_INTERVAL); "0" otherwise</li>
- *   <li>evaluationInstantMs — long, UTC epoch-milliseconds</li>
+ *   <li>scheduleKind</li>
+ *   <li>timeZone</li>
+ *   <li>weekStart</li>
+ *   <li>frequencyCount</li>
+ *   <li>activeDays (comma-separated, or "-")</li>
+ *   <li>intervalDays</li>
+ *   <li>anchorEpochDay</li>
+ *   <li>effectiveStartEpochDay (or "-" for none)</li>
+ *   <li>skipEpochDay (or "-")</li>
+ *   <li>pauseStartEpochDay (or "-")</li>
+ *   <li>evaluationInstantMs</li>
  * </ol>
  *
  * <p>Output (stdout, no trailing newline):
  * <ul>
- *   <li>REST_DAY — when periodFor returns null</li>
- *   <li>periodKey|startMs|endMs|scheduleKind|frequencyCount — otherwise</li>
+ *   <li>{@code REST_DAY} — null return (rest day, skip or pause)</li>
+ *   <li>{@code PARTIAL:<key>|<start>|<end>|<scheduleKind>|<freq>} — partial period</li>
+ *   <li>{@code <key>|<start>|<end>|<scheduleKind>|<freq>} — normal period</li>
  * </ul>
  */
 public final class SchedulePeriodVectorRunner {
     private SchedulePeriodVectorRunner() {}
 
     public static void main(String[] args) {
-        if (args.length != 8) {
+        if (args.length != 11) {
             throw new IllegalArgumentException(
                     "Usage: SchedulePeriodVectorRunner <scheduleKind> <timeZone> <weekStart> "
                             + "<frequencyCount> <activeDays|-> <intervalDays> <anchorEpochDay> "
+                            + "<effectiveStartEpochDay|-> <skipEpochDay|-> <pauseStartEpochDay|-> "
                             + "<evaluationInstantMs>");
         }
 
@@ -46,25 +49,42 @@ public final class SchedulePeriodVectorRunner {
         List<ScheduleRule.DayOfWeek> activeDays = parseActiveDays(args[4]);
         int intervalDays       = Integer.parseInt(args[5]);
         long anchorEpochDay    = Long.parseLong(args[6]);
-        long evaluationMs      = Long.parseLong(args[7]);
+        long effectiveStart    = parseLongOrMin(args[7]);
+        long skipEpochDay      = parseLongOrMin(args[8]);
+        long pauseStart        = parseLongOrMin(args[9]);
+        long evaluationMs      = Long.parseLong(args[10]);
 
-        ScheduleRule rule = switch (kind) {
-            case DAILY            -> ScheduleRule.daily();
-            case TIMES_PER_WEEK   -> ScheduleRule.timesPerWeek(frequencyCount, weekStart);
-            case SELECTED_WEEKDAYS -> ScheduleRule.selectedWeekdays(activeDays, weekStart);
-            case WEEKLY_TOTAL     -> ScheduleRule.weeklyTotal(frequencyCount, weekStart);
-            case MONTHLY_PERIODIC -> ScheduleRule.monthlyPeriodic();
-            case CUSTOM_INTERVAL  -> ScheduleRule.customInterval(intervalDays, anchorEpochDay);
-        };
+        ScheduleRule.Builder builder = new ScheduleRule.Builder(kind)
+                .frequencyCount(frequencyCount)
+                .weekStart(weekStart)
+                .activeDays(activeDays.isEmpty() ? null : activeDays)
+                .intervalDays(intervalDays)
+                .anchorEpochDay(anchorEpochDay);
+        if (effectiveStart != Long.MIN_VALUE) {
+            builder.effectiveStartEpochDay(effectiveStart);
+        }
+        ScheduleRule rule = builder.build();
+
+        SchedulePeriodizer.SkipContext skipCtx;
+        if (skipEpochDay != Long.MIN_VALUE) {
+            skipCtx = SchedulePeriodizer.SkipContext.skip(skipEpochDay);
+        } else if (pauseStart != Long.MIN_VALUE) {
+            // pauseEnd not in args for simplicity; use same day (one-day pause).
+            skipCtx = SchedulePeriodizer.SkipContext.pause(pauseStart, pauseStart);
+        } else {
+            skipCtx = SchedulePeriodizer.SkipContext.NONE;
+        }
 
         SchedulePeriodizer periodizer = new SchedulePeriodizer(rule, zone);
-        PeriodBoundary boundary = periodizer.periodFor(Instant.ofEpochMilli(evaluationMs));
+        PeriodBoundary boundary = periodizer.periodFor(Instant.ofEpochMilli(evaluationMs), skipCtx);
 
         if (boundary == null) {
             System.out.print("REST_DAY");
         } else {
+            String prefix = boundary.isPartial() ? "PARTIAL:" : "";
             System.out.print(
-                    boundary.periodKey() + "|"
+                    prefix
+                    + boundary.periodKey() + "|"
                     + boundary.startEpochMillis() + "|"
                     + boundary.endExclusiveEpochMillis() + "|"
                     + boundary.schedule().kind().name() + "|"
@@ -79,5 +99,9 @@ public final class SchedulePeriodVectorRunner {
                 .map(String::trim)
                 .map(ScheduleRule.DayOfWeek::valueOf)
                 .collect(Collectors.toList());
+    }
+
+    private static long parseLongOrMin(String s) {
+        return "-".equals(s) ? Long.MIN_VALUE : Long.parseLong(s);
     }
 }

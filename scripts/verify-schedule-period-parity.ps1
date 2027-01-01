@@ -65,6 +65,10 @@ try {
         $intervalDays  = if ($null -eq $v.intervalDays)  { '1'  } else { $v.intervalDays.ToString() }
         $anchorEpochDay= if ($null -eq $v.anchorEpochDay) { '0' } else { $v.anchorEpochDay.ToString() }
 
+        $effectiveStart = if ($null -eq $v.effectiveStartEpochDay) { '-' } else { $v.effectiveStartEpochDay.ToString() }
+        $skipDay        = if ($null -eq $v.skipEpochDay)           { '-' } else { $v.skipEpochDay.ToString() }
+        $pauseStartDay  = if ($null -eq $v.pauseStartEpochDay)     { '-' } else { $v.pauseStartEpochDay.ToString() }
+
         $args = @(
             $v.scheduleKind,
             $v.timeZone,
@@ -73,14 +77,18 @@ try {
             $activeDaysStr,
             $intervalDays,
             $anchorEpochDay,
+            $effectiveStart,
+            $skipDay,
+            $pauseStartDay,
             $v.evaluationInstantMs.ToString()
         )
 
         # Build expected result string
+        $partialPrefix = if ($v.expectedIsPartial) { 'PARTIAL:' } else { '' }
         if ($v.expectedIsRestDay) {
             $expected = 'REST_DAY'
         } else {
-            $expected = "$($v.expectedPeriodKey)|$($v.expectedStartMs)|$($v.expectedEndExclusiveMs)|$($v.expectedScheduleKind)|$($v.expectedFrequencyCount)"
+            $expected = "$partialPrefix$($v.expectedPeriodKey)|$($v.expectedStartMs)|$($v.expectedEndExclusiveMs)|$($v.expectedScheduleKind)|$($v.expectedFrequencyCount)"
         }
 
         # Java

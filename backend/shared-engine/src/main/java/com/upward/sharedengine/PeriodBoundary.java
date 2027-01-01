@@ -3,24 +3,30 @@ package com.upward.sharedengine;
 import java.util.Objects;
 
 /**
- * The boundaries and stable key for one evaluated period.
+ * The boundaries, stable key and partial-period flag for one evaluated period.
  *
- * <p>A {@code PeriodBoundary} is the output of {@link SchedulePeriodizer}: it
+ * <p>A {@code PeriodBoundary} is produced by {@link SchedulePeriodizer}.  It
  * describes exactly one calendar period (day, week, month or custom interval)
- * normalised to epoch-millisecond UTC instants.
+ * normalised to UTC epoch-millisecond instants.
  *
- * <p>The {@code periodKey} is a stable, human-readable string that uniquely
- * identifies the period for a given schedule rule.  Callers use the key to
- * correlate ledger records to their period without re-deriving boundaries.
- *
+ * <h2>Period key formats</h2>
  * <table border="1">
  *   <caption>Key format by schedule kind</caption>
  *   <tr><th>Schedule kind</th><th>Example key</th></tr>
  *   <tr><td>DAILY / SELECTED_WEEKDAYS</td><td>{@code 2026-12-31}</td></tr>
- *   <tr><td>TIMES_PER_WEEK / WEEKLY_TOTAL</td><td>{@code 2026-W52-mon} (ISO week + week-start tag)</td></tr>
+ *   <tr><td>TIMES_PER_WEEK / WEEKLY_TOTAL</td>
+ *       <td>{@code 2026-W53-mon} (ISO week + week-start tag)</td></tr>
  *   <tr><td>MONTHLY_PERIODIC</td><td>{@code 2026-12}</td></tr>
- *   <tr><td>CUSTOM_INTERVAL</td><td>{@code 2026-12-29/2}</td> (anchor date + interval length)</td></tr>
+ *   <tr><td>CUSTOM_INTERVAL</td>
+ *       <td>{@code 2026-12-29+2026-12-29/2} (period-start + anchor/interval)</td></tr>
  * </table>
+ *
+ * <h2>Partial periods (FR-STK-07)</h2>
+ * <p>{@link #isPartial()} is {@code true} when a habit became active or
+ * resumed part-way through the period.  A partial period is classified as
+ * Excused by the evaluator unless the target has already been met.  The flag
+ * is set by the periodizer when {@link ScheduleRule#effectiveStartEpochDay()}
+ * falls inside the period boundaries.
  */
 public final class PeriodBoundary {
 
@@ -28,12 +34,15 @@ public final class PeriodBoundary {
     private final long startEpochMillis;
     private final long endExclusiveEpochMillis;
     private final PeriodEvaluationEngine.Schedule schedule;
+    /** True when the habit became active after this period started. */
+    private final boolean partial;
 
     public PeriodBoundary(
             String periodKey,
             long startEpochMillis,
             long endExclusiveEpochMillis,
-            PeriodEvaluationEngine.Schedule schedule) {
+            PeriodEvaluationEngine.Schedule schedule,
+            boolean partial) {
         if (periodKey == null || periodKey.isBlank()) {
             throw new IllegalArgumentException("periodKey must not be blank");
         }
@@ -42,27 +51,38 @@ public final class PeriodBoundary {
         }
         Objects.requireNonNull(schedule, "schedule");
 
-        this.periodKey                 = periodKey;
-        this.startEpochMillis          = startEpochMillis;
-        this.endExclusiveEpochMillis   = endExclusiveEpochMillis;
-        this.schedule                  = schedule;
+        this.periodKey               = periodKey;
+        this.startEpochMillis        = startEpochMillis;
+        this.endExclusiveEpochMillis = endExclusiveEpochMillis;
+        this.schedule                = schedule;
+        this.partial                 = partial;
     }
 
-    /** Stable, human-readable identifier for this period. */
+    /** Convenience constructor for non-partial periods. */
+    public PeriodBoundary(
+            String periodKey,
+            long startEpochMillis,
+            long endExclusiveEpochMillis,
+            PeriodEvaluationEngine.Schedule schedule) {
+        this(periodKey, startEpochMillis, endExclusiveEpochMillis, schedule, false);
+    }
+
     public String periodKey()               { return periodKey; }
-
-    /** UTC epoch milliseconds of the first instant that belongs to this period. */
     public long startEpochMillis()          { return startEpochMillis; }
-
-    /** UTC epoch milliseconds of the first instant that does NOT belong to this period. */
     public long endExclusiveEpochMillis()   { return endExclusiveEpochMillis; }
-
-    /** The schedule that produced this boundary. */
     public PeriodEvaluationEngine.Schedule schedule() { return schedule; }
+
+    /**
+     * {@code true} when the habit became active or resumed after this period
+     * started (FR-STK-07 partial period).  A partial period is Excused unless
+     * the target is already met.
+     */
+    public boolean isPartial()              { return partial; }
 
     @Override
     public String toString() {
         return "PeriodBoundary{key='" + periodKey + "', start=" + startEpochMillis
-                + ", end=" + endExclusiveEpochMillis + '}';
+                + ", end=" + endExclusiveEpochMillis
+                + (partial ? ", PARTIAL" : "") + '}';
     }
 }
