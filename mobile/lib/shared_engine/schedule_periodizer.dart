@@ -48,10 +48,10 @@ class SkipContext {
   final int pauseEndEpochDay;
 
   bool isExcused(int epochDay) {
-    if (skipEpochDay != _absent && epochDay == skipEpochDay) return true;
+    if (skipEpochDay != _absent && epochDay == skipEpochDay) { return true; }
     if (pauseStartEpochDay != _absent &&
         epochDay >= pauseStartEpochDay &&
-        epochDay <= pauseEndEpochDay) return true;
+        epochDay <= pauseEndEpochDay) { return true; }
     return false;
   }
 }
